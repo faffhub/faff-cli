@@ -73,7 +73,7 @@ def list_sessions(
     Examples:
         faff session list
         faff session list --from 2025-01-01 --to 2025-01-31
-        faff session list alias~meeting
+        faff session list title~meeting
         faff session list role=consultant --since last-monday
         faff session list --json
     """
@@ -114,10 +114,10 @@ def list_sessions(
                     "date_obj": log.date,
                     "start": session.start.strftime("%H:%M:%S"),
                     "end": session.end.strftime("%H:%M:%S") if session.end else "active",
-                    "alias": session.alias,
+                    "title": session.title,
                     "role": session.role or "",
-                    "objective": session.objective or "",
-                    "action": session.action or "",
+                    "impact": session.impact or "",
+                    "mode": session.mode or "",
                     "subject": session.subject or "",
                     "trackers": ",".join(session.trackers) if session.trackers else "",
                     "duration": humanize.precisedelta(duration, minimum_unit="minutes"),
@@ -145,7 +145,7 @@ def list_sessions(
             ("date", "Date", "cyan"),
             ("start", "Start", None),
             ("end", "End", None),
-            ("alias", "Intent", "yellow"),
+            ("title", "Title", "yellow"),
             ("duration", "Duration", "green"),
             ("reflection", "Reflection", "blue"),
         ]
@@ -179,7 +179,7 @@ def report(
     group: Optional[str] = typer.Option(
         None,
         "--group", "-g",
-        help="Field to group by (e.g. date, role, objective, subject, alias).",
+        help="Field to group by (e.g. date, role, impact, subject, title).",
     ),
     from_date: Optional[str] = typer.Option(
         None,
@@ -220,9 +220,9 @@ def report(
 
     Examples:
         faff session report role=consultant
-        faff session report alias~meeting --from 2025-01-01
+        faff session report title~meeting --from 2025-01-01
         faff session report --since last-monday
-        faff session report objective=alignment --sum
+        faff session report impact=alignment --sum
     """
     try:
         ws = ctx.obj

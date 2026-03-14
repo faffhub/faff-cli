@@ -417,9 +417,9 @@ def status(ctx: typer.Context):
         if active_session:
             duration_minutes = int(active_session.elapsed(ws.now()).total_seconds() / 60)
             if active_session.note:
-                console.print(f"  [green]●[/green] {active_session.alias} [dim]({active_session.note})[/dim] · {duration_minutes}m")
+                console.print(f"  [green]●[/green] {active_session.title} [dim]({active_session.note})[/dim] · {duration_minutes}m")
             else:
-                console.print(f"  [green]●[/green] {active_session.alias} · {duration_minutes}m")
+                console.print(f"  [green]●[/green] {active_session.title} · {duration_minutes}m")
         else:
             console.print("  [dim]○ Not tracking[/dim]")
 
@@ -561,7 +561,7 @@ def stop(ctx: typer.Context):
             raise typer.Exit(1)
 
         # Capture the details before stopping
-        alias = active.alias
+        title = active.title
         start_time = active.start
 
         # Stop the session
@@ -573,7 +573,7 @@ def stop(ctx: typer.Context):
         duration_minutes = int(duration.total_seconds() / 60)
 
         # Show feedback
-        typer.echo(f"Stopped '{alias}'")
+        typer.echo(f"Stopped '{title}'")
         typer.echo(f"  Started: {start_time.strftime('%H:%M')}")
         typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
         typer.echo(f"  Duration: {duration_minutes} minutes")

@@ -27,10 +27,10 @@ def load_ledger_to_db(ws, db_path: Path):
     cursor.execute('''
         CREATE TABLE sessions (
             date TEXT,
-            alias TEXT,
+            title TEXT,
             role TEXT,
-            objective TEXT,
-            action TEXT,
+            impact TEXT,
+            mode TEXT,
             subject TEXT,
             start TEXT,
             end TEXT,
@@ -58,10 +58,10 @@ def load_ledger_to_db(ws, db_path: Path):
                 INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 date_str,
-                session.alias,
+                session.title,
                 session.role,
-                session.objective,
-                session.action,
+                session.impact,
+                session.mode,
                 session.subject,
                 session.start.isoformat(),
                 session.end.isoformat() if session.end else None,
@@ -74,7 +74,7 @@ def load_ledger_to_db(ws, db_path: Path):
     # Create useful indexes
     cursor.execute('CREATE INDEX idx_sessions_date ON sessions(date)')
     cursor.execute('CREATE INDEX idx_sessions_role ON sessions(role)')
-    cursor.execute('CREATE INDEX idx_sessions_alias ON sessions(alias)')
+    cursor.execute('CREATE INDEX idx_sessions_title ON sessions(title)')
 
     conn.commit()
     conn.close()

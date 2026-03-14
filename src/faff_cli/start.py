@@ -32,32 +32,32 @@ def nicer(strings) -> list[FuzzyItem]:
     ]
 
 
-def _filter_sessions(all_sessions, alias, context=None):
-    """Filter sessions by alias, then by context fields, falling back to alias-only if nothing matches."""
-    alias_matching = [s for s in all_sessions if getattr(s, 'alias', None) == alias]
+def _filter_sessions(all_sessions, title, context=None):
+    """Filter sessions by title, then by context fields, falling back to title-only if nothing matches."""
+    title_matching = [s for s in all_sessions if getattr(s, 'title', None) == title]
     if not context:
-        return alias_matching
+        return title_matching
     matching = [
-        s for s in alias_matching
+        s for s in title_matching
         if all(getattr(s, k, None) == v for k, v in context.items() if v is not None)
     ]
-    return matching if matching else alias_matching
+    return matching if matching else title_matching
 
 
-def get_alias_choices(all_sessions):
-    """Build alias choices from historical sessions, sorted by frequency."""
-    alias_counts = defaultdict(int)
+def get_title_choices(all_sessions):
+    """Build title choices from historical sessions, sorted by frequency."""
+    title_counts = defaultdict(int)
     for session in all_sessions:
-        alias = getattr(session, 'alias', None)
-        if alias:
-            alias_counts[alias] += 1
+        title = getattr(session, 'title', None)
+        if title:
+            title_counts[title] += 1
 
-    sorted_aliases = sorted(alias_counts.items(), key=lambda x: x[1], reverse=True)
+    sorted_titles = sorted(title_counts.items(), key=lambda x: x[1], reverse=True)
 
     choices = []
-    for alias, count in sorted_aliases:
+    for title, count in sorted_titles:
         decoration = f"({count})" if count > 0 else None
-        choices.append(FuzzyItem(name=alias, value=alias, decoration=decoration))
+        choices.append(FuzzyItem(name=title, value=title, decoration=decoration))
 
     return choices
 
@@ -134,37 +134,37 @@ def _prompt_for_session_fields(ws, all_sessions):
     console = Console()
     date = ws.today()
 
-    # Step 1: Alias
+    # Step 1: Title
     console.print()
     console.print("[bold]I am doing/making/attending:[/bold]")
     console.print("[dim]e.g. 1:1 with Yan, Monthly Strategy Meeting[/dim]")
-    chosen_alias, _ = fuzzy_select(
+    chosen_title, _ = fuzzy_select(
         prompt="Title:",
-        choices=get_alias_choices(all_sessions),
+        choices=get_title_choices(all_sessions),
         escapable=False,
         slugify_new=False,
     )
-    if not chosen_alias:
+    if not chosen_title:
         return None
-    alias = chosen_alias.value
+    title = chosen_title.value
 
     # Step 2: Role
     console.print()
     console.print("[bold]I am performing the role of:[/bold]")
     console.print("[dim]e.g. Line Manager, Pre-Sales Engineer, Parent[/dim]")
     role, _ = fuzzy_select("Role:", get_weighted_field_choices(
-        "role", alias, all_sessions,
+        "role", title, all_sessions,
         list(ws.plans.get_roles(date)),
     ), escapable=True)
     role_val = role.value if role else None
 
-    # Step 3: Impact (objective in data model)
+    # Step 3: Impact
     console.print()
     console.print("[bold]I hope the impact is:[/bold]")
     console.print("[dim]e.g. Career Development, New Revenue[/dim]")
     impact, _ = fuzzy_select("Impact:", get_weighted_field_choices(
-        "objective", alias, all_sessions,
-        list(ws.plans.get_objectives(date)),
+        "impact", title, all_sessions,
+        list(ws.plans.get_impacts(date)),
         context={"role": role_val},
     ), escapable=True)
     impact_val = impact.value if impact else None
@@ -174,20 +174,20 @@ def _prompt_for_session_fields(ws, all_sessions):
     console.print("[bold]I am mostly focused on:[/bold]")
     console.print("[dim]e.g. John Smith, ACME Corporation[/dim]")
     subject, _ = fuzzy_select("Subject:", get_weighted_field_choices(
-        "subject", alias, all_sessions,
+        "subject", title, all_sessions,
         list(ws.plans.get_subjects(date)),
-        context={"role": role_val, "objective": impact_val},
+        context={"role": role_val, "impact": impact_val},
     ), escapable=True)
     subject_val = subject.value if subject else None
 
-    # Step 5: Mode (action in data model)
+    # Step 5: Mode
     console.print()
     console.print("[bold]My primary mode is:[/bold]")
     console.print("[dim]e.g. Planning, Meeting, Testing[/dim]")
     mode, _ = fuzzy_select("Mode:", get_weighted_field_choices(
-        "action", alias, all_sessions,
-        list(ws.plans.get_actions(date)),
-        context={"role": role_val, "objective": impact_val, "subject": subject_val},
+        "mode", title, all_sessions,
+        list(ws.plans.get_modes(date)),
+        context={"role": role_val, "impact": impact_val, "subject": subject_val},
     ), escapable=True)
     mode_val = mode.value if mode else None
 
@@ -201,13 +201,13 @@ def _prompt_for_session_fields(ws, all_sessions):
         console.print("[bold]Time spent in this session should be logged to:[/bold]")
         console.print("[dim]e.g. PROJ-123, Billable: ACME[/dim]")
 
-        full_context = {"role": role_val, "objective": impact_val, "subject": subject_val, "action": mode_val}
+        full_context = {"role": role_val, "impact": impact_val, "subject": subject_val, "mode": mode_val}
         while True:
             if all(t in trackers for t in all_tracker_ids):
                 break
 
             weighted, has_correlated = get_weighted_tracker_choices(
-                alias, all_sessions, all_tracker_ids, tracker_names,
+                title, all_sessions, all_tracker_ids, tracker_names,
                 context=full_context, chosen_trackers=trackers,
             )
             done_label = "[No trackers]" if not trackers else "[Done]"
@@ -220,7 +220,7 @@ def _prompt_for_session_fields(ws, all_sessions):
             else:
                 break
 
-    return alias, role_val, impact_val, mode_val, subject_val, trackers
+    return title, role_val, impact_val, mode_val, subject_val, trackers
 
 
 @app.callback(invoke_without_command=True)
@@ -259,21 +259,21 @@ def start(
             typer.echo("aborting")
             return
 
-        alias, role, objective, action, subject, trackers = result
+        title, role, impact, mode, subject, trackers = result
 
         note = input("? Note for this session (optional): ")
 
         ws.logs.start_session(
-            alias=alias,
+            title=title,
             role=role,
-            objective=objective,
-            action=action,
+            impact=impact,
+            mode=mode,
             subject=subject,
             trackers=trackers,
             start_time=start_time,
             note=note if note else None,
         )
-        typer.echo(f"Started '{alias}' at {start_time.strftime('%H:%M')}")
+        typer.echo(f"Started '{title}' at {start_time.strftime('%H:%M')}")
     except Exception as e:
         typer.echo(f"Error starting session: {e}", err=True)
         raise typer.Exit(1)
