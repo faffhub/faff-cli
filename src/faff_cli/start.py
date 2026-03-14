@@ -74,7 +74,11 @@ def get_weighted_field_choices(field_name, alias, all_sessions, all_values, cont
 
     correlated = sorted(field_freq.items(), key=lambda x: x[1], reverse=True)
     correlated_set = {v for v, _ in correlated}
-    others = [v for v in all_values if v not in correlated_set]
+
+    all_historical = {getattr(s, field_name, None) for s in all_sessions}
+    all_historical.discard(None)
+    all_known = dict.fromkeys(list(all_values) + sorted(all_historical))  # plan-defined first, preserve order, dedupe
+    others = [v for v in all_known if v not in correlated_set]
 
     choices = []
     for val, count in correlated:
