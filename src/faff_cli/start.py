@@ -4,6 +4,7 @@ from collections import defaultdict
 from titlecase import titlecase
 
 from faff_cli.ui import FuzzyItem, fuzzy_select
+from faff_cli.config import load_config
 
 from faff_core import Workspace
 
@@ -133,96 +134,103 @@ def get_weighted_tracker_choices(alias, all_sessions, all_tracker_ids, tracker_n
 
 
 def _prompt_for_session_fields(ws, all_sessions):
-    """Interactively prompt for all session fields. Returns (alias, role, objective, action, subject, trackers), or None if aborted."""
+    """Interactively prompt for session fields per CLI config. Returns field dict, or None if aborted."""
     from rich.console import Console
     console = Console()
     date = ws.today()
+    cfg = load_config().session
+    enabled = cfg.enabled_fields()
 
-    # Step 1: Title
-    console.print()
-    console.print("[bold]I am doing/making/attending:[/bold]")
-    console.print("[dim]e.g. 1:1 with Yan, Monthly Strategy Meeting[/dim]")
-    chosen_title, _ = fuzzy_select(
-        prompt="Title:",
-        choices=get_title_choices(all_sessions),
-        escapable=False,
-        slugify_new=False,
-    )
-    if not chosen_title:
-        return None
-    title = chosen_title.value
-
-    # Step 2: Role
-    console.print()
-    console.print("[bold]I am performing the role of:[/bold]")
-    console.print("[dim]e.g. Line Manager, Pre-Sales Engineer, Parent[/dim]")
-    role, _ = fuzzy_select("Role:", get_weighted_field_choices(
-        "role", title, all_sessions,
-        list(ws.plans.get_roles(date)),
-    ), escapable=True)
-    role_val = role.value if role else None
-
-    # Step 3: Impact
-    console.print()
-    console.print("[bold]I hope the impact is:[/bold]")
-    console.print("[dim]e.g. Career Development, New Revenue[/dim]")
-    impact, _ = fuzzy_select("Impact:", get_weighted_field_choices(
-        "impact", title, all_sessions,
-        list(ws.plans.get_impacts(date)),
-        context={"role": role_val},
-    ), escapable=True)
-    impact_val = impact.value if impact else None
-
-    # Step 4: Subject
-    console.print()
-    console.print("[bold]I am mostly focused on:[/bold]")
-    console.print("[dim]e.g. John Smith, ACME Corporation[/dim]")
-    subject, _ = fuzzy_select("Subject:", get_weighted_field_choices(
-        "subject", title, all_sessions,
-        list(ws.plans.get_subjects(date)),
-        context={"role": role_val, "impact": impact_val},
-    ), escapable=True)
-    subject_val = subject.value if subject else None
-
-    # Step 5: Mode
-    console.print()
-    console.print("[bold]My primary mode is:[/bold]")
-    console.print("[dim]e.g. Planning, Meeting, Testing[/dim]")
-    mode, _ = fuzzy_select("Mode:", get_weighted_field_choices(
-        "mode", title, all_sessions,
-        list(ws.plans.get_modes(date)),
-        context={"role": role_val, "impact": impact_val, "subject": subject_val},
-    ), escapable=True)
-    mode_val = mode.value if mode else None
-
-    # Step 6: Trackers
+    title = None
+    role_val = None
+    impact_val = None
+    mode_val = None
+    subject_val = None
     trackers: list[str] = []
-    tracker_names = ws.plans.get_trackers(date)
-    all_tracker_ids = list(tracker_names.keys())
 
-    if all_tracker_ids:
+    if "title" in enabled:
         console.print()
-        console.print("[bold]Time spent in this session should be logged to:[/bold]")
-        console.print("[dim]e.g. PROJ-123, Billable: ACME[/dim]")
+        console.print("[bold]I am doing/making/attending:[/bold]")
+        console.print("[dim]e.g. 1:1 with Yan, Monthly Strategy Meeting[/dim]")
+        chosen_title, _ = fuzzy_select(
+            prompt=None,
+            choices=get_title_choices(all_sessions),
+            escapable=True,
+            slugify_new=False,
+        )
+        if chosen_title:
+            title = chosen_title.value
 
-        full_context = {"role": role_val, "impact": impact_val, "subject": subject_val, "mode": mode_val}
-        while True:
-            if all(t in trackers for t in all_tracker_ids):
-                break
+    if "role" in enabled:
+        console.print()
+        console.print("[bold]I am performing the role of:[/bold]")
+        console.print("[dim]e.g. Line Manager, Pre-Sales Engineer, Parent[/dim]")
+        role, _ = fuzzy_select(None, get_weighted_field_choices(
+            "role", title, all_sessions,
+            list(ws.plans.get_roles(date)),
+        ), escapable=True)
+        role_val = role.value if role else None
 
-            weighted, has_correlated = get_weighted_tracker_choices(
-                title, all_sessions, all_tracker_ids, tracker_names,
-                context=full_context, chosen_trackers=trackers,
-            )
-            done_label = "[No trackers]" if not trackers else "[Done]"
-            done_item = FuzzyItem(name=done_label, value=None, decoration=None)
-            choices = weighted + [done_item] if has_correlated else [done_item] + weighted
+    if "subject" in enabled:
+        console.print()
+        console.print("[bold]I am mostly focused on:[/bold]")
+        console.print("[dim]e.g. John Smith, ACME Corporation, Sales Team[/dim]")
+        subject, _ = fuzzy_select(None, get_weighted_field_choices(
+            "subject", title, all_sessions,
+            list(ws.plans.get_subjects(date)),
+            context={"role": role_val},
+        ), escapable=True)
+        subject_val = subject.value if subject else None
 
-            picked, _ = fuzzy_select(prompt="Tracker:", choices=choices, escapable=True, create_new=False)
-            if picked and picked.value:
-                trackers.append(picked.value)
-            else:
-                break
+    if "impact" in enabled:
+        console.print()
+        console.print("[bold]I hope the impact is:[/bold]")
+        console.print("[dim]e.g. Career Development, New Revenue[/dim]")
+        impact, _ = fuzzy_select(None, get_weighted_field_choices(
+            "impact", title, all_sessions,
+            list(ws.plans.get_impacts(date)),
+            context={"role": role_val, "subject": subject_val},
+        ), escapable=True)
+        impact_val = impact.value if impact else None
+
+    if "mode" in enabled:
+        console.print()
+        console.print("[bold]My primary mode is:[/bold]")
+        console.print("[dim]e.g. Planning, Meeting, Testing[/dim]")
+        mode, _ = fuzzy_select(None, get_weighted_field_choices(
+            "mode", title, all_sessions,
+            list(ws.plans.get_modes(date)),
+            context={"role": role_val, "subject": subject_val, "impact": impact_val},
+        ), escapable=True)
+        mode_val = mode.value if mode else None
+
+    if "trackers" in enabled:
+        tracker_names = ws.plans.get_trackers(date)
+        all_tracker_ids = list(tracker_names.keys())
+
+        if all_tracker_ids:
+            console.print()
+            console.print("[bold]Time spent in this session should be logged to:[/bold]")
+            console.print("[dim]e.g. PROJ-123, Billable: ACME[/dim]")
+
+            full_context = {"role": role_val, "impact": impact_val, "subject": subject_val, "mode": mode_val}
+            while True:
+                if all(t in trackers for t in all_tracker_ids):
+                    break
+
+                weighted, has_correlated = get_weighted_tracker_choices(
+                    title, all_sessions, all_tracker_ids, tracker_names,
+                    context=full_context, chosen_trackers=trackers,
+                )
+                done_label = "[No trackers]" if not trackers else "[Done]"
+                done_item = FuzzyItem(name=done_label, value=None, decoration=None)
+                choices = weighted + [done_item] if has_correlated else [done_item] + weighted
+
+                picked, _ = fuzzy_select(prompt=None, choices=choices, escapable=True, create_new=False)
+                if picked and picked.value:
+                    trackers.append(picked.value)
+                else:
+                    break
 
     return title, role_val, impact_val, mode_val, subject_val, trackers
 
@@ -258,14 +266,10 @@ def start(
         for log in ws.logs.list_logs():
             all_sessions.extend(log.timeline)
 
-        result = _prompt_for_session_fields(ws, all_sessions)
-        if not result:
-            typer.echo("aborting")
-            return
+        title, role, impact, mode, subject, trackers = _prompt_for_session_fields(ws, all_sessions)
 
-        title, role, impact, mode, subject, trackers = result
-
-        note = input("? Note for this session (optional): ")
+        cfg = load_config().session
+        note = input("? Note for this session (optional): ") if cfg.note else None
 
         ws.logs.start_session(
             title=title,

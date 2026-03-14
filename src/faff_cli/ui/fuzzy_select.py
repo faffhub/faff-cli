@@ -55,7 +55,7 @@ def slugify_preserving_slashes(path: str, **kwargs) -> str:
     segments = path.split("/")
     return "/".join(slugify(seg, **kwargs) for seg in segments)
 
-def fuzzy_select(prompt: str,
+def fuzzy_select(prompt: str | None,
                  choices: Sequence[Union[str, FuzzyItem]],
                  create_new: bool = True,
                  max_fraction: float = 0.5,
@@ -188,7 +188,9 @@ def fuzzy_select(prompt: str,
 
         return tokens
 
-    prompt_win = Window(height=1, content=FormattedTextControl('? ' + prompt))
+    layout_children = []
+    if prompt:
+        layout_children.append(Window(height=1, content=FormattedTextControl('? ' + prompt)))
 
     def get_input_width():
         return len(buf.text) + 1  # +1 for caret space
@@ -212,7 +214,7 @@ def fuzzy_select(prompt: str,
                       wrap_lines=False,
                       height=Dimension(max=max_rows))
 
-    root = HSplit([prompt_win, input_row, menu_win])
+    root = HSplit(layout_children + [input_row, menu_win])
     app: Application = Application(layout=Layout(root),
                                    key_bindings=kb,
                                    style=style,
