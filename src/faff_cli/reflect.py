@@ -49,7 +49,7 @@ def reflect(ctx: typer.Context, date: str = typer.Argument(None)):
             end_time = session.end.strftime("%H:%M") if session.end else "ongoing"
             typer.echo(f"Session {session_idx + 1}/{len(log.timeline)}")
             typer.echo(f"  Time: {start_time} - {end_time}")
-            typer.echo(f"  Intent: {session.intent.alias}")
+            typer.echo(f"  Task: {session.alias}")
             if session.note:
                 typer.echo(f"  Note: {session.note}")
             typer.echo()

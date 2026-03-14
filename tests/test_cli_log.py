@@ -112,7 +112,7 @@ class TestLogSummaryCommand:
         result = runner.invoke(cli, ["log", "summary"])
 
         assert result.exit_code == 0
-        assert "Intent Totals" in result.stdout
+        assert "Alias Totals" in result.stdout
         assert "Tracker Totals" in result.stdout
 
     def test_log_summary_specific_date(self, temp_faff_dir, monkeypatch):

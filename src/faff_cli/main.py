@@ -1,6 +1,6 @@
 import typer
 
-from faff_cli import log, id, plan, start, timesheet, intent, field, remote, plugin, reflect, session, sql, __version__
+from faff_cli import log, id, plan, start, timesheet, field, remote, plugin, reflect, session, sql, __version__
 from faff_cli.utils import edit_file
 
 import faff_core
@@ -17,10 +17,9 @@ cli.add_typer(reflect.app, name="reflect", rich_help_panel="Track your Time")
 # Compile and Submit Timesheets
 cli.add_typer(timesheet.app, name="timesheet", rich_help_panel="Compile and Submit Timesheets")
 
-# Maintain Plans and Intents
-cli.add_typer(plan.app, name="plan", rich_help_panel="Maintain Plans and Intents")
-cli.add_typer(intent.app, name="intent", rich_help_panel="Maintain Plans and Intents")
-cli.add_typer(field.app, name="field", rich_help_panel="Maintain Plans and Intents")
+# Maintain Plans and Fields
+cli.add_typer(plan.app, name="plan", rich_help_panel="Maintain Plans and Fields")
+cli.add_typer(field.app, name="field", rich_help_panel="Maintain Plans and Fields")
 
 # Ledger Setup
 cli.add_typer(remote.app, name="remote", rich_help_panel="Ledger Setup")
@@ -394,8 +393,7 @@ def status(ctx: typer.Context):
                 else:
                     freshness = f"[red]{age_days}d ago[/red]"
 
-                intent_count = len(plan.intents)
-                console.print(f"  [cyan]{source}[/cyan] · {intent_count} intent(s) · pulled {freshness}")
+                console.print(f"  [cyan]{source}[/cyan] · pulled {freshness}")
 
         else:
             console.print("[yellow]  No plans available[/yellow]")
@@ -419,9 +417,9 @@ def status(ctx: typer.Context):
         if active_session:
             duration_minutes = int(active_session.elapsed(ws.now()).total_seconds() / 60)
             if active_session.note:
-                console.print(f"  [green]●[/green] {active_session.intent.alias} [dim]({active_session.note})[/dim] · {duration_minutes}m")
+                console.print(f"  [green]●[/green] {active_session.alias} [dim]({active_session.note})[/dim] · {duration_minutes}m")
             else:
-                console.print(f"  [green]●[/green] {active_session.intent.alias} · {duration_minutes}m")
+                console.print(f"  [green]●[/green] {active_session.alias} · {duration_minutes}m")
         else:
             console.print("  [dim]○ Not tracking[/dim]")
 
@@ -563,7 +561,7 @@ def stop(ctx: typer.Context):
             raise typer.Exit(1)
 
         # Capture the details before stopping
-        intent_alias = active.intent.alias
+        alias = active.alias
         start_time = active.start
 
         # Stop the session
@@ -575,7 +573,7 @@ def stop(ctx: typer.Context):
         duration_minutes = int(duration.total_seconds() / 60)
 
         # Show feedback
-        typer.echo(f"Stopped '{intent_alias}'")
+        typer.echo(f"Stopped '{alias}'")
         typer.echo(f"  Started: {start_time.strftime('%H:%M')}")
         typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
         typer.echo(f"  Duration: {duration_minutes} minutes")

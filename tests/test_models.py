@@ -5,50 +5,7 @@ import pytest
 from pathlib import Path
 from datetime import date
 
-from faff_core.models import Intent, Plan
-
-
-class TestIntent:
-    """Test Intent model."""
-
-    def test_create_intent_with_all_fields(self):
-        """Should create intent with all fields populated."""
-        intent = Intent(
-            alias="test-task",
-            role="developer",
-            objective="testing",
-            action="writing",
-            subject="tests",
-            trackers=["project:test"]
-        )
-
-        assert intent.alias == "test-task"
-        assert intent.role == "developer"
-        assert intent.objective == "testing"
-        assert intent.action == "writing"
-        assert intent.subject == "tests"
-        assert intent.trackers == ["project:test"]
-        # intent_id is empty until added to a plan
-        assert intent.intent_id == ""
-
-    def test_create_intent_minimal(self):
-        """Should create intent with minimal fields."""
-        intent = Intent(alias="simple-task")
-
-        assert intent.alias == "simple-task"
-        assert intent.role is None
-        assert intent.objective is None
-        assert intent.intent_id is not None
-
-    def test_intent_with_multiple_trackers(self):
-        """Should handle multiple trackers."""
-        intent = Intent(
-            alias="multi-tracker-task",
-            trackers=["project:a", "project:b", "client:x"]
-        )
-
-        assert len(intent.trackers) == 3
-        assert "project:a" in intent.trackers
+from faff_core.models import Plan
 
 
 class TestPlanFromFile:

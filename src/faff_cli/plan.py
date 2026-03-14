@@ -35,13 +35,11 @@ def list_plans(
         plan_data = []
         for plan in plans:
             valid_until_str = str(plan.valid_until) if plan.valid_until else "∞"
-            intent_count = len(plan.intents)
 
             plan_data.append({
                 "source": plan.source,
                 "valid_from": str(plan.valid_from),
                 "valid_until": valid_until_str,
-                "intent_count": intent_count,
             })
 
         # Create formatter and output
@@ -50,7 +48,6 @@ def list_plans(
             ("source", "Source", "cyan"),
             ("valid_from", "Valid From", None),
             ("valid_until", "Valid Until", None),
-            ("intent_count", "Intents", "green"),
         ]
 
         formatter.print_table(
@@ -119,18 +116,6 @@ def show(
                 "source": plan.source,
                 "valid_from": str(plan.valid_from),
                 "valid_until": str(plan.valid_until) if plan.valid_until else None,
-                "intents": [
-                    {
-                        "intent_id": intent.intent_id,
-                        "alias": intent.alias,
-                        "role": intent.role,
-                        "objective": intent.objective,
-                        "action": intent.action,
-                        "subject": intent.subject,
-                        "trackers": list(intent.trackers) if intent.trackers else [],
-                    }
-                    for intent in plan.intents
-                ],
             }
             typer.echo(json.dumps(plan_dict, indent=2))
         elif plain_output:
@@ -143,8 +128,7 @@ def show(
 
             console = Console()
             console.print(f"\n[bold cyan]Plan: {plan.source}[/bold cyan]")
-            console.print(f"[dim]Valid from {plan.valid_from}{' to ' + str(plan.valid_until) if plan.valid_until else ' onwards'}[/dim]")
-            console.print(f"[dim]Intents: {len(plan.intents)}[/dim]\n")
+            console.print(f"[dim]Valid from {plan.valid_from}{' to ' + str(plan.valid_until) if plan.valid_until else ' onwards'}[/dim]\n")
 
             # Show as TOML with syntax highlighting
             toml_content = plan.to_toml()

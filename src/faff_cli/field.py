@@ -207,10 +207,10 @@ def replace(
         console = Console()
 
         # Update plans via Rust layer
-        plans_updated, intents_updated = ws.plans.replace_field_in_all_plans(
+        plans_updated = ws.plans.replace_field_in_all_plans(
             field, old_value, new_value
         )
-        console.print(f"[green]Updated {intents_updated} intent(s) across {plans_updated} plan(s)[/green]")
+        console.print(f"[green]Updated {plans_updated} plan(s)[/green]")
 
         # Update logs via Rust layer
         import datetime

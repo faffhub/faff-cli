@@ -6,7 +6,6 @@ from titlecase import titlecase
 from faff_cli.ui import FuzzyItem, fuzzy_select
 
 from faff_core import Workspace
-from faff_core.models import Intent
 
 app = typer.Typer(help="Start a new task or activity.")
 
@@ -33,25 +32,27 @@ def nicer(strings) -> list[FuzzyItem]:
     ]
 
 
-def _filter_intents(all_intents, alias, context=None):
-    """Filter intents by alias, then by context fields, falling back to alias-only if nothing matches."""
-    alias_matching = [i for i in all_intents if i.alias == alias]
+def _filter_sessions(all_sessions, alias, context=None):
+    """Filter sessions by alias, then by context fields, falling back to alias-only if nothing matches."""
+    alias_matching = [s for s in all_sessions if getattr(s, 'alias', None) == alias]
     if not context:
         return alias_matching
     matching = [
-        i for i in alias_matching
-        if all(getattr(i, k, None) == v for k, v in context.items() if v is not None)
+        s for s in alias_matching
+        if all(getattr(s, k, None) == v for k, v in context.items() if v is not None)
     ]
     return matching if matching else alias_matching
 
 
-def get_alias_choices(intents, session_counts_by_id):
-    """Deduplicate intents by alias and sum session counts per alias."""
-    alias_totals = defaultdict(int)
-    for intent in intents:
-        alias_totals[intent.alias] += session_counts_by_id.get(intent.intent_id, 0)
+def get_alias_choices(all_sessions):
+    """Build alias choices from historical sessions, sorted by frequency."""
+    alias_counts = defaultdict(int)
+    for session in all_sessions:
+        alias = getattr(session, 'alias', None)
+        if alias:
+            alias_counts[alias] += 1
 
-    sorted_aliases = sorted(alias_totals.items(), key=lambda x: x[1], reverse=True)
+    sorted_aliases = sorted(alias_counts.items(), key=lambda x: x[1], reverse=True)
 
     choices = []
     for alias, count in sorted_aliases:
@@ -61,15 +62,15 @@ def get_alias_choices(intents, session_counts_by_id):
     return choices
 
 
-def get_weighted_field_choices(field_name, alias, all_intents, all_values, session_counts_by_id, context=None):
+def get_weighted_field_choices(field_name, alias, all_sessions, all_values, context=None):
     """Build weighted FuzzyItem list for a field, conditioned on alias and any previously chosen fields."""
-    matching = _filter_intents(all_intents, alias, context)
+    matching = _filter_sessions(all_sessions, alias, context)
 
     field_freq = defaultdict(int)
-    for intent in matching:
-        val = getattr(intent, field_name, None)
+    for session in matching:
+        val = getattr(session, field_name, None)
         if val:
-            field_freq[val] += session_counts_by_id.get(intent.intent_id, 0)
+            field_freq[val] += 1
 
     correlated = sorted(field_freq.items(), key=lambda x: x[1], reverse=True)
     correlated_set = {v for v, _ in correlated}
@@ -92,18 +93,18 @@ def get_weighted_field_choices(field_name, alias, all_intents, all_values, sessi
     return choices
 
 
-def get_weighted_tracker_choices(alias, all_intents, all_tracker_ids, tracker_names, session_counts_by_id, context=None, chosen_trackers=None):
+def get_weighted_tracker_choices(alias, all_sessions, all_tracker_ids, tracker_names, context=None, chosen_trackers=None):
     """Build weighted tracker choices conditioned on alias and previously chosen fields.
 
     Returns (choices, has_correlated) where has_correlated indicates whether any
     trackers were historically associated with this context.
     """
-    matching = _filter_intents(all_intents, alias, context)
+    matching = _filter_sessions(all_sessions, alias, context)
 
     tracker_freq = defaultdict(int)
-    for intent in matching:
-        for tracker in (intent.trackers or []):
-            tracker_freq[tracker] += session_counts_by_id.get(intent.intent_id, 0)
+    for session in matching:
+        for tracker in (getattr(session, 'trackers', None) or []):
+            tracker_freq[tracker] += 1
 
     chosen_set = set(chosen_trackers or [])
     remaining = [t for t in all_tracker_ids if t not in chosen_set]
@@ -127,38 +128,8 @@ def get_weighted_tracker_choices(alias, all_intents, all_tracker_ids, tracker_na
     return choices, bool(correlated)
 
 
-def match_or_create_intent(ws, alias, role, objective, action, subject, trackers):
-    """Find an existing intent matching all fields, or create and persist a new one."""
-    date = ws.today()
-    existing_intents = ws.plans.get_intents(date)
-
-    for intent in existing_intents:
-        if (intent.alias == alias and
-            intent.role == role and
-            intent.objective == objective and
-            intent.action == action and
-            intent.subject == subject and
-            sorted(intent.trackers or []) == sorted(trackers or [])):
-            return intent
-
-    local_plan = ws.plans.get_local_plan_or_create(date)
-    new_intent = Intent(
-        alias=alias,
-        role=role,
-        objective=objective,
-        action=action,
-        subject=subject,
-        trackers=trackers
-    )
-    new_plan = local_plan.add_intent(new_intent)
-    ws.plans.write_plan(new_plan)
-
-    # Get the intent back with its generated ID
-    return [i for i in new_plan.intents if i.alias == alias][-1]
-
-
-def _prompt_for_intent(ws, existing_intents, session_counts):
-    """Interactively prompt for all intent fields. Returns the matched/created Intent, or None if aborted."""
+def _prompt_for_session_fields(ws, all_sessions):
+    """Interactively prompt for all session fields. Returns (alias, role, objective, action, subject, trackers), or None if aborted."""
     from rich.console import Console
     console = Console()
     date = ws.today()
@@ -169,7 +140,7 @@ def _prompt_for_intent(ws, existing_intents, session_counts):
     console.print("[dim]e.g. 1:1 with Yan, Monthly Strategy Meeting[/dim]")
     chosen_alias, _ = fuzzy_select(
         prompt="Title:",
-        choices=get_alias_choices(existing_intents, session_counts),
+        choices=get_alias_choices(all_sessions),
         escapable=False,
         slugify_new=False,
     )
@@ -182,8 +153,8 @@ def _prompt_for_intent(ws, existing_intents, session_counts):
     console.print("[bold]I am performing the role of:[/bold]")
     console.print("[dim]e.g. Line Manager, Pre-Sales Engineer, Parent[/dim]")
     role, _ = fuzzy_select("Role:", get_weighted_field_choices(
-        "role", alias, existing_intents,
-        list(ws.plans.get_roles(date)), session_counts,
+        "role", alias, all_sessions,
+        list(ws.plans.get_roles(date)),
     ), escapable=True)
     role_val = role.value if role else None
 
@@ -192,8 +163,8 @@ def _prompt_for_intent(ws, existing_intents, session_counts):
     console.print("[bold]I hope the impact is:[/bold]")
     console.print("[dim]e.g. Career Development, New Revenue[/dim]")
     impact, _ = fuzzy_select("Impact:", get_weighted_field_choices(
-        "objective", alias, existing_intents,
-        list(ws.plans.get_objectives(date)), session_counts,
+        "objective", alias, all_sessions,
+        list(ws.plans.get_objectives(date)),
         context={"role": role_val},
     ), escapable=True)
     impact_val = impact.value if impact else None
@@ -203,8 +174,8 @@ def _prompt_for_intent(ws, existing_intents, session_counts):
     console.print("[bold]I am mostly focused on:[/bold]")
     console.print("[dim]e.g. John Smith, ACME Corporation[/dim]")
     subject, _ = fuzzy_select("Subject:", get_weighted_field_choices(
-        "subject", alias, existing_intents,
-        list(ws.plans.get_subjects(date)), session_counts,
+        "subject", alias, all_sessions,
+        list(ws.plans.get_subjects(date)),
         context={"role": role_val, "objective": impact_val},
     ), escapable=True)
     subject_val = subject.value if subject else None
@@ -214,8 +185,8 @@ def _prompt_for_intent(ws, existing_intents, session_counts):
     console.print("[bold]My primary mode is:[/bold]")
     console.print("[dim]e.g. Planning, Meeting, Testing[/dim]")
     mode, _ = fuzzy_select("Mode:", get_weighted_field_choices(
-        "action", alias, existing_intents,
-        list(ws.plans.get_actions(date)), session_counts,
+        "action", alias, all_sessions,
+        list(ws.plans.get_actions(date)),
         context={"role": role_val, "objective": impact_val, "subject": subject_val},
     ), escapable=True)
     mode_val = mode.value if mode else None
@@ -236,8 +207,8 @@ def _prompt_for_intent(ws, existing_intents, session_counts):
                 break
 
             weighted, has_correlated = get_weighted_tracker_choices(
-                alias, existing_intents, all_tracker_ids, tracker_names,
-                session_counts, context=full_context, chosen_trackers=trackers,
+                alias, all_sessions, all_tracker_ids, tracker_names,
+                context=full_context, chosen_trackers=trackers,
             )
             done_label = "[No trackers]" if not trackers else "[Done]"
             done_item = FuzzyItem(name=done_label, value=None, decoration=None)
@@ -249,7 +220,7 @@ def _prompt_for_intent(ws, existing_intents, session_counts):
             else:
                 break
 
-    return match_or_create_intent(ws, alias, role_val, impact_val, mode_val, subject_val, trackers)
+    return alias, role_val, impact_val, mode_val, subject_val, trackers
 
 
 @app.callback(invoke_without_command=True)
@@ -278,22 +249,31 @@ def start(
         else:
             start_time = ws.now()
 
-        session_counts = defaultdict(int)
+        # Gather all historical sessions for weighted choices
+        all_sessions = []
         for log in ws.logs.list_logs():
-            for session in log.timeline:
-                session_counts[session.intent.intent_id] += 1
+            all_sessions.extend(log.timeline)
 
-        existing_intents = ws.plans.get_intents(date)
-
-        intent = _prompt_for_intent(ws, existing_intents, session_counts)
-        if not intent:
+        result = _prompt_for_session_fields(ws, all_sessions)
+        if not result:
             typer.echo("aborting")
             return
 
+        alias, role, objective, action, subject, trackers = result
+
         note = input("? Note for this session (optional): ")
 
-        ws.logs.start_intent(intent, start_time, note if note else None)
-        typer.echo(f"Started '{intent.alias}' at {start_time.strftime('%H:%M')}")
+        ws.logs.start_session(
+            alias=alias,
+            role=role,
+            objective=objective,
+            action=action,
+            subject=subject,
+            trackers=trackers,
+            start_time=start_time,
+            note=note if note else None,
+        )
+        typer.echo(f"Started '{alias}' at {start_time.strftime('%H:%M')}")
     except Exception as e:
         typer.echo(f"Error starting session: {e}", err=True)
         raise typer.Exit(1)
