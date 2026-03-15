@@ -87,14 +87,17 @@ def list(
         else:
             all_defined = set()
 
-        # Get intent counts from plans via Rust
-        intent_count = ws.plans.get_field_usage_stats(field)
-
         # Get session counts and log dates from logs via Rust
         session_count, log_dates_dict = ws.logs.get_field_usage_stats(field)
 
-        # Combine all values: defined in plans + used in intents/sessions
-        values = all_defined | set(intent_count.keys()) | set(session_count.keys())
+        # Combine all values: defined in plans + used in sessions
+        values = all_defined | set(session_count.keys())
+
+        # Build plan membership: value → source name (from value prefix, if in current plan)
+        plan_membership = {}
+        for value in all_defined:
+            source = value.split(":")[0] if ":" in value else "local"
+            plan_membership[value] = source
 
         # Convert log_dates_dict values (lists of PyDate) to count of unique logs
         log_count = {}
@@ -109,13 +112,12 @@ def list(
         # Build field data list
         field_data = []
         for value in values:
-            intents = intent_count.get(value, 0)
             sessions = session_count.get(value, 0)
             logs = log_count.get(value, 0)
 
             row = {
                 "value": value,
-                "intents": intents,
+                "plan": plan_membership.get(value, ""),
                 "sessions": sessions,
                 "logs": logs,
             }
@@ -131,7 +133,7 @@ def list(
             field_data = apply_filters(field_data, filters)
 
         # Sort by usage (most used first = most sessions)
-        field_data.sort(key=lambda x: (x["sessions"], x["intents"], x["logs"]), reverse=True)
+        field_data.sort(key=lambda x: (x["sessions"], x["logs"]), reverse=True)
 
         # Apply limit
         if limit:
@@ -146,14 +148,14 @@ def list(
             columns = [
                 ("value", "Value", "cyan"),
                 ("name", "Name", "yellow"),
-                ("intents", "Intents", "green"),
+                ("plan", "In Plan", "yellow"),
                 ("sessions", "Sessions", "green"),
                 ("logs", "Logs", "green"),
             ]
         else:
             columns = [
                 ("value", "Value", "cyan"),
-                ("intents", "Intents", "green"),
+                ("plan", "In Plan", "yellow"),
                 ("sessions", "Sessions", "green"),
                 ("logs", "Logs", "green"),
             ]
