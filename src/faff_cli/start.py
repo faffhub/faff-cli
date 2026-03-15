@@ -1,5 +1,6 @@
 import typer
 from collections import defaultdict
+from types import SimpleNamespace
 
 from titlecase import titlecase
 
@@ -46,48 +47,81 @@ def _filter_sessions(all_sessions, title, context=None):
 
 
 def get_title_choices(all_sessions):
-    """Build title choices from historical sessions, sorted by frequency."""
+    """Build title choices from historical sessions, sorted by frequency.
+
+    Hint sessions (synthetic, from plans) are shown with a '→' marker.
+    Historical sessions are shown with a count like (3).
+    """
     title_counts = defaultdict(int)
+    title_is_hint = {}
     for session in all_sessions:
         title = getattr(session, 'title', None)
-        if title:
+        if not title:
+            continue
+        if getattr(session, '_is_hint', False):
+            title_is_hint.setdefault(title, True)
+        else:
             title_counts[title] += 1
+            title_is_hint[title] = False
 
-    sorted_titles = sorted(title_counts.items(), key=lambda x: x[1], reverse=True)
+    # Separate historical (count > 0) from hints-only
+    historical = [(t, c) for t, c in title_counts.items() if c > 0]
+    historical.sort(key=lambda x: x[1], reverse=True)
+    hints_only = [t for t, is_hint in title_is_hint.items() if is_hint and t not in title_counts]
 
     choices = []
-    for title, count in sorted_titles:
-        decoration = f"({count})" if count > 0 else None
-        choices.append(FuzzyItem(name=title, value=title, decoration=decoration))
+    for title, count in historical:
+        choices.append(FuzzyItem(name=title, value=title, decoration=f"({count})"))
+    for title in hints_only:
+        choices.append(FuzzyItem(name=title, value=title, decoration="→"))
 
     return choices
 
 
 def get_weighted_field_choices(field_name, alias, all_sessions, all_values, context=None):
-    """Build weighted FuzzyItem list for a field, conditioned on alias and any previously chosen fields."""
+    """Build weighted FuzzyItem list for a field, conditioned on alias and any previously chosen fields.
+
+    Real historical sessions drive frequency counts and decoration.
+    Hint sessions (synthetic) contribute ordering only — they appear with '→' if not in history.
+    """
     matching = _filter_sessions(all_sessions, alias, context)
 
+    # Count only real sessions for frequency display
     field_freq = defaultdict(int)
+    hint_only_vals = set()
     for session in matching:
         val = getattr(session, field_name, None)
-        if val:
+        if not val:
+            continue
+        if getattr(session, '_is_hint', False):
+            hint_only_vals.add(val)
+        else:
             field_freq[val] += 1
+
+    # Values in hint_only_vals that also appear in real history are not hint-only
+    hint_only_vals -= set(field_freq.keys())
 
     correlated = sorted(field_freq.items(), key=lambda x: x[1], reverse=True)
     correlated_set = {v for v, _ in correlated}
 
-    all_historical = {getattr(s, field_name, None) for s in all_sessions}
+    all_historical = {getattr(s, field_name, None) for s in all_sessions if not getattr(s, '_is_hint', False)}
     all_historical.discard(None)
-    all_known = dict.fromkeys(list(all_values) + sorted(all_historical))  # plan-defined first, preserve order, dedupe
-    others = [v for v in all_known if v not in correlated_set]
+    all_known = dict.fromkeys(list(all_values) + sorted(all_historical))
+    others = [v for v in all_known if v not in correlated_set and v not in hint_only_vals]
 
     choices = []
     for val, count in correlated:
         name = prettify_path_label(val)
         if not name:
             continue
-        decoration = f"{val} ({count})" if count > 0 else val
+        decoration = f"{val} ({count})"
         choices.append(FuzzyItem(name=name, value=val, decoration=decoration))
+
+    for val in hint_only_vals:
+        name = prettify_path_label(val)
+        if not name:
+            continue
+        choices.append(FuzzyItem(name=name, value=val, decoration=f"{val} →"))
 
     for val in others:
         name = prettify_path_label(val)
@@ -133,6 +167,41 @@ def get_weighted_tracker_choices(alias, all_sessions, all_tracker_ids, tracker_n
     return choices, bool(correlated)
 
 
+def _hints_to_sessions(hints):
+    """Convert hint dicts to session-like objects for the heuristic weighting pool."""
+    return [
+        SimpleNamespace(
+            title=h["title"],
+            role=h.get("role"),
+            subject=h.get("subject"),
+            impact=h.get("impact"),
+            mode=h.get("mode"),
+            trackers=h.get("trackers") or [],
+            _is_hint=True,
+        )
+        for h in hints
+    ]
+
+
+def _resolve_tracker(hints, role, subject, impact, mode, exclude=None):
+    """Find hints whose field constraints all match the given session values."""
+    exclude = set(exclude or [])
+    matches = []
+    for h in hints:
+        tracker_ids = h.get("trackers") or []
+        if not tracker_ids:
+            continue
+        if all(tid in exclude for tid in tracker_ids):
+            continue
+        if (h.get("role") is None or h["role"] == role) and \
+           (h.get("subject") is None or h["subject"] == subject) and \
+           (h.get("impact") is None or h["impact"] == impact) and \
+           (h.get("mode") is None or h["mode"] == mode):
+            if any(h.get(f) is not None for f in ("role", "subject", "impact", "mode")):
+                matches.append(h)
+    return matches
+
+
 def _prompt_for_session_fields(ws, all_sessions):
     """Interactively prompt for session fields per CLI config. Returns field dict, or None if aborted."""
     from rich.console import Console
@@ -140,6 +209,19 @@ def _prompt_for_session_fields(ws, all_sessions):
     date = ws.today()
     cfg = load_config().session
     enabled = cfg.enabled_fields()
+
+    # Load all plan data in a single call (one disk read instead of 7+)
+    plan_data = ws.plans.get_start_data(date)
+    plan_hints = plan_data["hints"]
+    plan_hint_tracker_ids = {tid for h in plan_hints for tid in (h.get("trackers") or [])}
+    tracker_mapping_hints = [
+        {"title": m.get("hint_title") or m["tracker_name"], "role": m["role"], "subject": m["subject"],
+         "impact": m["impact"], "mode": m["mode"], "trackers": [m["tracker_id"]]}
+        for m in plan_data["tracker_mappings"]
+        if m["tracker_id"] not in plan_hint_tracker_ids
+    ]
+    all_hints = plan_hints + tracker_mapping_hints
+    sessions_with_hints = list(all_sessions) + _hints_to_sessions(all_hints)
 
     title = None
     role_val = None
@@ -154,7 +236,7 @@ def _prompt_for_session_fields(ws, all_sessions):
         console.print("[dim]e.g. 1:1 with Yan, Monthly Strategy Meeting[/dim]")
         chosen_title, _ = fuzzy_select(
             prompt=None,
-            choices=get_title_choices(all_sessions),
+            choices=get_title_choices(sessions_with_hints),
             escapable=True,
             slugify_new=False,
         )
@@ -166,8 +248,8 @@ def _prompt_for_session_fields(ws, all_sessions):
         console.print("[bold]I am performing the role of:[/bold]")
         console.print("[dim]e.g. Line Manager, Pre-Sales Engineer, Parent[/dim]")
         role, _ = fuzzy_select(None, get_weighted_field_choices(
-            "role", title, all_sessions,
-            list(ws.plans.get_roles(date)),
+            "role", title, sessions_with_hints,
+            plan_data["roles"],
         ), escapable=True)
         role_val = role.value if role else None
 
@@ -176,8 +258,8 @@ def _prompt_for_session_fields(ws, all_sessions):
         console.print("[bold]I am mostly focused on:[/bold]")
         console.print("[dim]e.g. John Smith, ACME Corporation, Sales Team[/dim]")
         subject, _ = fuzzy_select(None, get_weighted_field_choices(
-            "subject", title, all_sessions,
-            list(ws.plans.get_subjects(date)),
+            "subject", title, sessions_with_hints,
+            plan_data["subjects"],
             context={"role": role_val},
         ), escapable=True)
         subject_val = subject.value if subject else None
@@ -187,8 +269,8 @@ def _prompt_for_session_fields(ws, all_sessions):
         console.print("[bold]I hope the impact is:[/bold]")
         console.print("[dim]e.g. Career Development, New Revenue[/dim]")
         impact, _ = fuzzy_select(None, get_weighted_field_choices(
-            "impact", title, all_sessions,
-            list(ws.plans.get_impacts(date)),
+            "impact", title, sessions_with_hints,
+            plan_data["impacts"],
             context={"role": role_val, "subject": subject_val},
         ), escapable=True)
         impact_val = impact.value if impact else None
@@ -198,28 +280,80 @@ def _prompt_for_session_fields(ws, all_sessions):
         console.print("[bold]My primary mode is:[/bold]")
         console.print("[dim]e.g. Planning, Meeting, Testing[/dim]")
         mode, _ = fuzzy_select(None, get_weighted_field_choices(
-            "mode", title, all_sessions,
-            list(ws.plans.get_modes(date)),
+            "mode", title, sessions_with_hints,
+            plan_data["modes"],
             context={"role": role_val, "subject": subject_val, "impact": impact_val},
         ), escapable=True)
         mode_val = mode.value if mode else None
 
     if "trackers" in enabled:
-        tracker_names = ws.plans.get_trackers(date)
+        tracker_names = plan_data["trackers"]
         all_tracker_ids = list(tracker_names.keys())
 
         if all_tracker_ids:
+            full_context = {"role": role_val, "impact": impact_val, "subject": subject_val, "mode": mode_val}
+
+            auto_matches = _resolve_tracker(
+                all_hints, role_val, subject_val, impact_val, mode_val,
+                exclude=trackers,
+            )
+            # Flatten to a deduplicated list of suggested tracker IDs
+            auto_tracker_ids = list(dict.fromkeys(
+                tid for m in auto_matches for tid in (m.get("trackers") or [])
+                if tid not in trackers
+            ))
+
             console.print()
             console.print("[bold]Time spent in this session should be logged to:[/bold]")
             console.print("[dim]e.g. PROJ-123, Billable: ACME[/dim]")
 
-            full_context = {"role": role_val, "impact": impact_val, "subject": subject_val, "mode": mode_val}
+            if len(auto_tracker_ids) == 1:
+                # Single match: show as top suggestion, user confirms or overrides
+                tid = auto_tracker_ids[0]
+                name = tracker_names.get(tid, tid)
+                suggested = FuzzyItem(name=name, value=tid, decoration=f"{tid} (suggested)")
+                done_item = FuzzyItem(name="[No trackers]", value=None, decoration=None)
+                other_ids = [t for t in all_tracker_ids if t != tid]
+                other_choices, _ = get_weighted_tracker_choices(
+                    title, sessions_with_hints, other_ids, tracker_names,
+                    context=full_context, chosen_trackers=trackers,
+                )
+                picked, _ = fuzzy_select(
+                    prompt=None,
+                    choices=[suggested, done_item] + other_choices,
+                    escapable=True,
+                    create_new=False,
+                )
+                if picked and picked.value:
+                    trackers.append(picked.value)
+
+            elif len(auto_tracker_ids) > 1:
+                # Multiple matches: prompt from the matching subset first
+                auto_subset = [tid for tid in all_tracker_ids if tid in auto_tracker_ids]
+                while True:
+                    remaining_subset = [t for t in auto_subset if t not in trackers]
+                    if not remaining_subset:
+                        break
+                    weighted, has_correlated = get_weighted_tracker_choices(
+                        title, sessions_with_hints, remaining_subset, tracker_names,
+                        context=full_context, chosen_trackers=trackers,
+                    )
+                    done_label = "[No trackers]" if not trackers else "[Done]"
+                    done_item = FuzzyItem(name=done_label, value=None, decoration=None)
+                    choices = weighted + [done_item] if has_correlated else [done_item] + weighted
+                    picked, _ = fuzzy_select(prompt=None, choices=choices, escapable=True, create_new=False)
+                    if picked and picked.value:
+                        trackers.append(picked.value)
+                    else:
+                        break
+
+            # Allow adding more (or full manual selection if no auto-match)
             while True:
                 if all(t in trackers for t in all_tracker_ids):
                     break
 
                 weighted, has_correlated = get_weighted_tracker_choices(
-                    title, all_sessions, all_tracker_ids, tracker_names,
+                    title, sessions_with_hints, all_tracker_ids, tracker_names,
                     context=full_context, chosen_trackers=trackers,
                 )
                 done_label = "[No trackers]" if not trackers else "[Done]"
@@ -261,9 +395,9 @@ def start(
         else:
             start_time = ws.now()
 
-        # Gather all historical sessions for weighted choices
+        # Gather recent historical sessions for weighted choices (last 90 days is plenty)
         all_sessions = []
-        for log in ws.logs.list_logs():
+        for log in ws.logs.list_logs_recent(90):
             all_sessions.extend(log.timeline)
 
         title, role, impact, mode, subject, trackers = _prompt_for_session_fields(ws, all_sessions)

@@ -1,29 +1,13 @@
-from slugify import slugify
-
-import html
-
-from prompt_toolkit import Application
-from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.layout import Layout, HSplit, Window, VSplit
-from prompt_toolkit.layout.dimension import Dimension
-from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
-from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.styles import Style
-from prompt_toolkit.shortcuts import print_formatted_text
-from prompt_toolkit.formatted_text import HTML
-
 from typing import Union, Any, Optional, List, Sequence
 from dataclasses import dataclass
 
-from pfzy import fzy_scorer
-
-style = Style.from_dict({
+_STYLE_DICT = {
     "selector":   "fg:ansigray",
     "match":      "fg:ansimagenta bold",
     "select":     "fg:ansiblue",
     "decoration": "fg:ansigreen",
     "count":      "fg:ansigreen",
-})
+}
 
 @dataclass
 class FuzzyItem:
@@ -52,6 +36,7 @@ def normalize_to_fuzzyitems(items: Sequence[Any]) -> List[FuzzyItem]:
         raise TypeError("Expected list of str, dicts with name/value, or FuzzyItem instances")
 
 def slugify_preserving_slashes(path: str, **kwargs) -> str:
+    from slugify import slugify
     segments = path.split("/")
     return "/".join(slugify(seg, **kwargs) for seg in segments)
 
@@ -63,7 +48,21 @@ def fuzzy_select(prompt: str | None,
                  slugify_new: bool = True,
                  multi_select_key: bool = False) -> tuple[FuzzyItem | None, bool]:
 
+    import html
     import shutil
+    from slugify import slugify
+    from pfzy import fzy_scorer
+    from prompt_toolkit import Application
+    from prompt_toolkit.buffer import Buffer
+    from prompt_toolkit.layout import Layout, HSplit, Window, VSplit
+    from prompt_toolkit.layout.dimension import Dimension
+    from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.styles import Style
+    from prompt_toolkit.shortcuts import print_formatted_text
+    from prompt_toolkit.formatted_text import HTML
+
+    style = Style.from_dict(_STYLE_DICT)
     total = shutil.get_terminal_size().lines
     max_rows = max(3, int(total * max_fraction))
 
