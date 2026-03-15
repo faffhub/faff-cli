@@ -73,7 +73,7 @@ def get_title_choices(all_sessions):
     for title, count in historical:
         choices.append(FuzzyItem(name=title, value=title, decoration=f"({count})"))
     for title in hints_only:
-        choices.append(FuzzyItem(name=title, value=title, decoration="→"))
+        choices.append(FuzzyItem(name=title, value=title, decoration="↑"))
 
     return choices
 
@@ -121,7 +121,7 @@ def get_weighted_field_choices(field_name, alias, all_sessions, all_values, cont
         name = prettify_path_label(val)
         if not name:
             continue
-        choices.append(FuzzyItem(name=name, value=val, decoration=f"{val} →"))
+        choices.append(FuzzyItem(name=name, value=val, decoration=f"{val} ↑"))
 
     for val in others:
         name = prettify_path_label(val)
