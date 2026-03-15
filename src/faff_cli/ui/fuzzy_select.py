@@ -140,8 +140,9 @@ def fuzzy_select(prompt: str | None,
             match_indices = {}
         else:
             scored = []
+            query_lower = user_input.lower()
             for cand in normalised_choices:
-                score, idxs = fzy_scorer(user_input, cand.name)
+                score, idxs = fzy_scorer(query_lower, cand.name.lower())
                 if score > 0:
                     scored.append((cand, score, idxs))
             scored.sort(key=lambda x: x[1], reverse=True)

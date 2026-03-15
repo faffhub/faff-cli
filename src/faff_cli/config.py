@@ -27,6 +27,7 @@ class SessionConfig:
     subject: bool = True
     trackers: bool = True
     note: bool = True
+    max_trackers: int = 0  # 0 = unlimited, 1 = at most one, etc.
 
     def enabled_fields(self) -> List[str]:
         """Return field names in canonical order, filtered to enabled ones."""
@@ -64,6 +65,7 @@ def load_config() -> CliConfig:
         subject=session_data.get("subject", True),
         trackers=session_data.get("trackers", True),
         note=session_data.get("note", True),
+        max_trackers=session_data.get("max_trackers", 0),
     )
 
     return CliConfig(session=session)

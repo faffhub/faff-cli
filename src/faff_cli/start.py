@@ -289,6 +289,10 @@ def _prompt_for_session_fields(ws, all_sessions):
     if "trackers" in enabled:
         tracker_names = plan_data["trackers"]
         all_tracker_ids = list(tracker_names.keys())
+        max_trackers = cfg.max_trackers  # 0 = unlimited
+
+        def tracker_limit_reached():
+            return max_trackers > 0 and len(trackers) >= max_trackers
 
         if all_tracker_ids:
             full_context = {"role": role_val, "impact": impact_val, "subject": subject_val, "mode": mode_val}
@@ -313,7 +317,7 @@ def _prompt_for_session_fields(ws, all_sessions):
                 name = tracker_names.get(tid, tid)
                 suggested = FuzzyItem(name=name, value=tid, decoration=f"{tid} (suggested)")
                 done_item = FuzzyItem(name="[No trackers]", value=None, decoration=None)
-                other_ids = [t for t in all_tracker_ids if t != tid]
+                other_ids = [] if tracker_limit_reached() else [t for t in all_tracker_ids if t != tid]
                 other_choices, _ = get_weighted_tracker_choices(
                     title, sessions_with_hints, other_ids, tracker_names,
                     context=full_context, chosen_trackers=trackers,
@@ -327,10 +331,10 @@ def _prompt_for_session_fields(ws, all_sessions):
                 if picked and picked.value:
                     trackers.append(picked.value)
 
-            elif len(auto_tracker_ids) > 1:
+            elif len(auto_tracker_ids) > 1 and not tracker_limit_reached():
                 # Multiple matches: prompt from the matching subset first
                 auto_subset = [tid for tid in all_tracker_ids if tid in auto_tracker_ids]
-                while True:
+                while not tracker_limit_reached():
                     remaining_subset = [t for t in auto_subset if t not in trackers]
                     if not remaining_subset:
                         break
@@ -348,7 +352,7 @@ def _prompt_for_session_fields(ws, all_sessions):
                         break
 
             # Allow adding more (or full manual selection if no auto-match)
-            while True:
+            while not tracker_limit_reached():
                 if all(t in trackers for t in all_tracker_ids):
                     break
 
