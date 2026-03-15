@@ -334,9 +334,13 @@ def push(
                 else:
                     typer.echo(f"No timesheet found for {aud.id} on {resolved_date}. Did you run 'faff compile' first?", err=True)
         else:
-            # No date provided - push all unsubmitted timesheets
+            # No date provided - push all unsubmitted timesheets for active audiences
+            active_audience_ids = {a.id for a in audiences}
             all_timesheets = ws.timesheets.list_timesheets()
-            unsubmitted = [ts for ts in all_timesheets if ts.meta.submitted_at is None]
+            unsubmitted = [
+                ts for ts in all_timesheets
+                if ts.meta.submitted_at is None and ts.meta.audience_id in active_audience_ids
+            ]
 
             if audience:
                 unsubmitted = [ts for ts in unsubmitted if ts.meta.audience_id == audience]
@@ -352,7 +356,10 @@ def push(
         raise typer.Exit(1)
 
 @cli.command(rich_help_panel="Track your Time")
-def status(ctx: typer.Context):
+def status(
+    ctx: typer.Context,
+    show_stale: bool = typer.Option(False, "--show-stale", help="List stale timesheets in detail"),
+):
     """
     Show ledger status.
 
@@ -364,6 +371,7 @@ def status(ctx: typer.Context):
 
     Examples:
         faff status
+        faff status --show-stale
     """
     from rich.console import Console
 
@@ -467,11 +475,14 @@ def status(ctx: typer.Context):
                         console.print(f"  {log_date} · [cyan]{hours:>4.1f}h[/cyan] → {', '.join(audience_ids)}")
 
                 if stale_unsubmitted:
-                    for ts in sorted(stale_unsubmitted, key=lambda t: t.date):
-                        hours = sum(s.duration.total_seconds() for s in ts.timeline) / 3600
-                        console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] ({ts.meta.audience_id}) [yellow]stale[/yellow]")
+                    if show_stale:
+                        for ts in sorted(stale_unsubmitted, key=lambda t: t.date):
+                            hours = sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600
+                            console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] ({ts.meta.audience_id}) [yellow]stale[/yellow]")
+                    else:
+                        console.print(f"  [yellow]{len(stale_unsubmitted)} stale[/yellow] [dim](run[/dim] [cyan]faff status --show-stale[/cyan] [dim]to list)[/dim]")
 
-                total_hours = sum(h for _, h, _ in needs_compiling) + sum(sum(s.duration.total_seconds() for s in ts.timeline) / 3600 for ts in stale_unsubmitted)
+                total_hours = sum(h for _, h, _ in needs_compiling) + sum(sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600 for ts in stale_unsubmitted)
                 console.print(f"  [dim]{total_needing_compile} log(s),[/dim] [cyan]{total_hours:.1f}h[/cyan] [dim]total[/dim]")
 
             # Show blockers after (unclosed sessions)
@@ -490,8 +501,12 @@ def status(ctx: typer.Context):
 
             # 4. PUSH - Check what needs submission
             console.print("[bold]Timesheets to Push:[/bold]")
+            active_audience_ids = {aud.id for aud in audiences}
             failed = ws.timesheets.find_failed_submissions()
-            unsubmitted = [ts for ts in existing_timesheets if ts.meta.submitted_at is None]
+            unsubmitted = [
+                ts for ts in existing_timesheets
+                if ts.meta.submitted_at is None and ts.meta.audience_id in active_audience_ids
+            ]
 
             # Exclude stale unsubmitted from the push list (they need recompiling first)
             stale_dates = {(ts.meta.audience_id, ts.date) for ts in stale_unsubmitted}
@@ -503,7 +518,7 @@ def status(ctx: typer.Context):
                 if unsubmitted_ready:
                     console.print(f"  [dim]Ready to Push. Run[/dim] [cyan]faff push[/cyan]:")
                     for ts in sorted(unsubmitted_ready, key=lambda t: t.date):
-                        hours = sum(s.duration.total_seconds() for s in ts.timeline) / 3600
+                        hours = sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600
                         console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] → {ts.meta.audience_id}")
 
                 # Show failed submissions
@@ -512,7 +527,7 @@ def status(ctx: typer.Context):
                         console.print()
                     console.print("  [red]Failed.[/red] [dim]Fix errors and run[/dim] [cyan]faff push[/cyan]:")
                     for ts in sorted(failed, key=lambda t: t.date):
-                        hours = sum(s.duration.total_seconds() for s in ts.timeline) / 3600
+                        hours = sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600
                         error = ts.meta.submission_error
                         if len(error) > 50:
                             error = error[:47] + "..."
@@ -522,11 +537,14 @@ def status(ctx: typer.Context):
                 if stale_submitted:
                     if unsubmitted_ready or failed:
                         console.print()
-                    console.print("  [yellow]Stale (already submitted).[/yellow] [dim]Manual review needed:[/dim]")
-                    for ts in sorted(stale_submitted, key=lambda t: t.date):
-                        hours = sum(s.duration.total_seconds() for s in ts.timeline) / 3600
-                        submitted = ts.meta.submitted_at.strftime("%Y-%m-%d")
-                        console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] ({ts.meta.audience_id}) [dim]submitted {submitted}[/dim]")
+                    if show_stale:
+                        console.print("  [yellow]Stale (already submitted).[/yellow] [dim]Manual review needed:[/dim]")
+                        for ts in sorted(stale_submitted, key=lambda t: t.date):
+                            hours = sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600
+                            submitted = ts.meta.submitted_at.strftime("%Y-%m-%d")
+                            console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] ({ts.meta.audience_id}) [dim]submitted {submitted}[/dim]")
+                    else:
+                        console.print(f"  [yellow]{len(stale_submitted)} stale (already submitted)[/yellow] [dim](run[/dim] [cyan]faff status --show-stale[/cyan] [dim]to list)[/dim]")
             else:
                 console.print("  [dim]✓ All timesheets submitted[/dim]")
 
