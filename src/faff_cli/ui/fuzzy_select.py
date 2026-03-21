@@ -229,8 +229,9 @@ def fuzzy_select(prompt: str | None,
 
     if selection:
         continue_marker = " <ansigreen>(+)</ansigreen>" if continue_selecting else ""
+        prompt_prefix = f"{prompt} " if prompt else ""
         print_formatted_text(
-            HTML(f"? {prompt} <ansiblue>{html.escape(selection.name)}</ansiblue>{' <ansimagenta>*NEW*</ansimagenta>' if selection and selection.is_new else ''}{continue_marker}")
+            HTML(f"? {prompt_prefix}<ansiblue>{html.escape(selection.name)}</ansiblue>{' <ansimagenta>*NEW*</ansimagenta>' if selection and selection.is_new else ''}{continue_marker}")
         )
 
     return selection, continue_selecting
