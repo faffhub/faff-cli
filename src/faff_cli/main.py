@@ -191,7 +191,7 @@ def compile(
             # FIXME: This check should be in faff-core, not faff-cli
             # The compile_time_sheet method should refuse to compile logs with active sessions
             # Check for unclosed session
-            if log.active_session():
+            if log.active_sessions():
                 typer.echo(f"Cannot compile {resolved_date}: log has an unclosed session. Run 'faff stop' first.", err=True)
                 raise typer.Exit(1)
 
@@ -236,7 +236,7 @@ def compile(
                 # FIXME: This check should be in faff-core, not faff-cli
                 # The compile_time_sheet method should refuse to compile logs with active sessions
                 # Check for unclosed session
-                if log.active_session():
+                if log.active_sessions():
                     skipped_unclosed.append(log_date)
                     continue
 
@@ -421,13 +421,15 @@ def status(
         else:
             console.print(f"  {minutes}m tracked")
 
-        active_session = log.active_session()
-        if active_session:
-            duration_minutes = int(active_session.elapsed(ws.now()).total_seconds() / 60)
-            if active_session.note:
-                console.print(f"  [green]●[/green] {active_session.title} [dim]({active_session.note})[/dim] · {duration_minutes}m")
-            else:
-                console.print(f"  [green]●[/green] {active_session.title} · {duration_minutes}m")
+        active_sessions = log.active_sessions()
+        if active_sessions:
+            for active_session in active_sessions:
+                duration_minutes = int(active_session.elapsed(ws.now()).total_seconds() / 60)
+                short_id = active_session.id[:8] if active_session.id else ""
+                if active_session.note:
+                    console.print(f"  [green]●[/green] {active_session.title} [dim]({active_session.note})[/dim] · {duration_minutes}m [dim]{short_id}[/dim]")
+                else:
+                    console.print(f"  [green]●[/green] {active_session.title} · {duration_minutes}m [dim]{short_id}[/dim]")
         else:
             console.print("  [dim]○ Not tracking[/dim]")
 
@@ -458,7 +460,7 @@ def status(
 
                 if needs_compile_for_audiences:
                     total_hours = log.total_recorded_time().total_seconds() / 3600
-                    if log.active_session():
+                    if log.active_sessions():
                         has_unclosed.append((log_date, total_hours, needs_compile_for_audiences))
                     else:
                         needs_compiling.append((log_date, total_hours, needs_compile_for_audiences))
@@ -557,20 +559,23 @@ cli.add_typer(log.app, name="log", rich_help_panel="Track your Time")
 cli.add_typer(sql.app, name="sql", rich_help_panel="Track your Time")
 
 @cli.command(rich_help_panel="Track your Time")
-def stop(ctx: typer.Context):
+def stop(
+    ctx: typer.Context,
+    session_id: str = typer.Argument(None, help="ID prefix of the session to stop (omit to stop all active sessions)"),
+):
     """
-    Stop the current session.
+    Stop active session(s).
 
-    Ends the currently active time tracking session.
+    With no argument, stops all active sessions. Pass a session ID prefix
+    (as shown in 'faff status' or 'faff session list') to stop a specific one.
 
     Examples:
         faff stop
+        faff stop a3f9c12b
     """
     try:
-        import humanize
         ws: Workspace = ctx.obj
 
-        # Get the current log to see what we're stopping
         log = ws.logs.get_log(ws.today())
         active = log.active_sessions()
 
@@ -580,16 +585,26 @@ def stop(ctx: typer.Context):
 
         end_time = ws.now()
 
-        # Stop all active sessions
-        ws.logs.stop_all_active_sessions()
-
-        # Show feedback for each stopped session
-        for session in active:
-            duration_minutes = int((end_time - session.start).total_seconds() / 60)
-            typer.echo(f"Stopped '{session.title}'")
-            typer.echo(f"  Started: {session.start.strftime('%H:%M')}")
-            typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
-            typer.echo(f"  Duration: {duration_minutes} minutes")
+        if session_id:
+            matches = [s for s in active if s.id.startswith(session_id)]
+            if not matches:
+                typer.echo(f"No active session with id starting '{session_id}'", err=True)
+                raise typer.Exit(1)
+            ws.logs.stop_session(session_id)
+            for session in matches:
+                duration_minutes = int((end_time - session.start).total_seconds() / 60)
+                typer.echo(f"Stopped '{session.title}'")
+                typer.echo(f"  Started: {session.start.strftime('%H:%M')}")
+                typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
+                typer.echo(f"  Duration: {duration_minutes} minutes")
+        else:
+            ws.logs.stop_all_active_sessions()
+            for session in active:
+                duration_minutes = int((end_time - session.start).total_seconds() / 60)
+                typer.echo(f"Stopped '{session.title}'")
+                typer.echo(f"  Started: {session.start.strftime('%H:%M')}")
+                typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
+                typer.echo(f"  Duration: {duration_minutes} minutes")
     except Exception as e:
         typer.echo(f"Error stopping session: {e}", err=True)
         raise typer.Exit(1)

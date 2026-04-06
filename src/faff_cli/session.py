@@ -112,6 +112,7 @@ def list_sessions(
                 session_data.append({
                     "date": str(log.date),
                     "date_obj": log.date,
+                    "id": session.id[:8] if session.id else "",
                     "start": session.start.strftime("%H:%M:%S"),
                     "end": session.end.strftime("%H:%M:%S") if session.end else "active",
                     "title": session.title,
@@ -143,6 +144,7 @@ def list_sessions(
         # Define columns for table output
         columns = [
             ("date", "Date", "cyan"),
+            ("id", "ID", "dim"),
             ("start", "Start", None),
             ("end", "End", None),
             ("title", "Title", "yellow"),
