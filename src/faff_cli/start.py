@@ -378,6 +378,7 @@ def start(
     ctx: typer.Context,
     since: str = typer.Option(None, "--since", help="Start time (e.g., '14:30', 'now')"),
     continue_from_last: bool = typer.Option(False, "--continue", "-c", help="Start at the end of the previous session"),
+    concurrent: bool = typer.Option(False, "--concurrent", help="Start alongside any active sessions without stopping them"),
 ):
     """Start a new task or activity."""
     try:
@@ -408,6 +409,12 @@ def start(
 
         cfg = load_config().session
         note = input("? Note for this session (optional): ") if cfg.note else None
+
+        # For sequential start (default), stop any active sessions first
+        if not concurrent:
+            log = ws.logs.get_log(date)
+            if log.active_sessions():
+                ws.logs.stop_all_active_sessions()
 
         ws.logs.start_session(
             title=title,

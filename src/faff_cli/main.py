@@ -572,29 +572,24 @@ def stop(ctx: typer.Context):
 
         # Get the current log to see what we're stopping
         log = ws.logs.get_log(ws.today())
-        active = log.active_session()
+        active = log.active_sessions()
 
         if not active:
             typer.echo("No active session to stop", err=True)
             raise typer.Exit(1)
 
-        # Capture the details before stopping
-        title = active.title
-        start_time = active.start
-
-        # Stop the session
-        ws.logs.stop_current_session()
-
-        # Calculate duration
         end_time = ws.now()
-        duration = end_time - start_time
-        duration_minutes = int(duration.total_seconds() / 60)
 
-        # Show feedback
-        typer.echo(f"Stopped '{title}'")
-        typer.echo(f"  Started: {start_time.strftime('%H:%M')}")
-        typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
-        typer.echo(f"  Duration: {duration_minutes} minutes")
+        # Stop all active sessions
+        ws.logs.stop_all_active_sessions()
+
+        # Show feedback for each stopped session
+        for session in active:
+            duration_minutes = int((end_time - session.start).total_seconds() / 60)
+            typer.echo(f"Stopped '{session.title}'")
+            typer.echo(f"  Started: {session.start.strftime('%H:%M')}")
+            typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
+            typer.echo(f"  Duration: {duration_minutes} minutes")
     except Exception as e:
         typer.echo(f"Error stopping session: {e}", err=True)
         raise typer.Exit(1)
