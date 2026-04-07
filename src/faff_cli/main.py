@@ -1,6 +1,6 @@
 import typer
 
-from faff_cli import log, id, plan, start, timesheet, field, remote, plugin, reflect, session, sql, __version__
+from faff_cli import log, id, plan, start, timesheet, field, remote, plugin, reflect, session, sql, timeline, __version__
 from faff_cli.utils import edit_file
 
 import faff_core
@@ -13,6 +13,7 @@ cli = typer.Typer()
 cli.add_typer(start.app, name="start", rich_help_panel="Track your Time")
 cli.add_typer(session.app, name="session", rich_help_panel="Track your Time")
 cli.add_typer(reflect.app, name="reflect", rich_help_panel="Track your Time")
+cli.add_typer(timeline.app, name="timeline", rich_help_panel="Track your Time")
 
 # Compile and Submit Timesheets
 cli.add_typer(timesheet.app, name="timesheet", rich_help_panel="Compile and Submit Timesheets")
