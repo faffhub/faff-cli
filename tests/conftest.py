@@ -112,14 +112,14 @@ def workspace_with_log(workspace, temp_faff_dir):
 
     # Start and stop a session
     workspace.logs.start_session(
-        alias="existing-task",
+        title="existing-task",
         role="developer",
-        objective="testing",
-        action="coding",
+        impact="testing",
+        mode="coding",
         subject="tests",
         trackers=[],
     )
-    workspace.logs.stop_current_session()
+    workspace.logs.stop_all_active_sessions()
 
     # Write the log file so it persists
     log = workspace.logs.get_log(today)
