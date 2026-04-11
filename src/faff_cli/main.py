@@ -1,4 +1,5 @@
 import typer
+from typing import Optional
 
 from faff_cli import log, id, plan, start, timesheet, field, remote, plugin, reflect, session, sql, timeline, __version__
 from faff_cli.utils import edit_file
@@ -14,6 +15,7 @@ cli.add_typer(start.app, name="start", rich_help_panel="Track your Time")
 cli.add_typer(session.app, name="session", rich_help_panel="Track your Time")
 cli.add_typer(reflect.app, name="reflect", rich_help_panel="Track your Time")
 cli.add_typer(timeline.app, name="timeline", rich_help_panel="Track your Time")
+cli.add_typer(timeline.app, name="tl", hidden=True)
 
 # Compile and Submit Timesheets
 cli.add_typer(timesheet.app, name="timesheet", rich_help_panel="Compile and Submit Timesheets")
@@ -558,6 +560,65 @@ def status(
 # Register log and sql after status
 cli.add_typer(log.app, name="log", rich_help_panel="Track your Time")
 cli.add_typer(sql.app, name="sql", rich_help_panel="Track your Time")
+
+@cli.command(name="continue", rich_help_panel="Track your Time")
+def continue_session(
+    ctx: typer.Context,
+    session_id: str = typer.Argument(..., help="ID prefix of the session to continue"),
+    concurrent: bool = typer.Option(False, "--concurrent", help="Start alongside any active sessions without stopping them"),
+    since: Optional[str] = typer.Option(None, "--since", help="Start time for the new session (e.g. '12:50', '14:30')"),
+):
+    """
+    Continue a previous session with the same properties.
+
+    Looks up a session by ID prefix and starts a new session with the same
+    title, role, impact, mode, subject, and trackers, starting now (or at --since).
+
+    Examples:
+        faff continue a3f9c12b
+        faff continue a3f9c12b --concurrent
+        faff continue a3f9c12b --since 12:50
+    """
+    try:
+        ws: Workspace = ctx.obj
+        log = ws.logs.get_log(ws.today())
+
+        matches = [s for s in log.timeline if s.id.startswith(session_id)]
+        if not matches:
+            typer.echo(f"No session found with id starting '{session_id}'", err=True)
+            raise typer.Exit(1)
+        if len(matches) > 1:
+            typer.echo(f"Ambiguous id '{session_id}' matches {len(matches)} sessions", err=True)
+            raise typer.Exit(1)
+
+        source = matches[0]
+        start_time = ws.parse_natural_datetime(since) if since else ws.now()
+
+        if not concurrent and log.active_sessions():
+            if since:
+                updated_log = log.stop_all_active_sessions(start_time)
+                trackers = ws.plans.get_trackers(ws.today())
+                ws.logs.write_log(updated_log, trackers)
+            else:
+                ws.logs.stop_all_active_sessions()
+
+        ws.logs.start_session(
+            title=source.title,
+            role=source.role,
+            impact=source.impact,
+            mode=source.mode,
+            subject=source.subject,
+            trackers=source.trackers,
+            start_time=start_time,
+            note=None,
+        )
+        typer.echo(f"Continuing '{source.title}' at {start_time.strftime('%H:%M')}")
+    except typer.Exit:
+        raise
+    except Exception as e:
+        typer.echo(f"Error continuing session: {e}", err=True)
+        raise typer.Exit(1)
+
 
 @cli.command(rich_help_panel="Track your Time")
 def stop(
