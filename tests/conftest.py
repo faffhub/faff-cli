@@ -9,7 +9,7 @@ from datetime import date, datetime
 import zoneinfo
 
 from faff_core import Workspace
-from faff_core.models import Intent, Plan
+from faff_core.models import Plan
 
 
 @pytest.fixture
@@ -52,36 +52,6 @@ def workspace(temp_faff_dir, monkeypatch):
     # Create workspace
     ws = Workspace()
     return ws
-
-
-@pytest.fixture
-def sample_intent():
-    """
-    Create a sample Intent for testing.
-    """
-    return Intent(
-        alias="test-task",
-        role="developer",
-        objective="testing",
-        action="writing",
-        subject="tests",
-        trackers=["project:test"]
-    )
-
-
-@pytest.fixture
-def sample_intent_alt():
-    """
-    Create an alternative Intent for testing.
-    """
-    return Intent(
-        alias="other-task",
-        role="developer",
-        objective="development",
-        action="implementing",
-        subject="feature",
-        trackers=["project:main"]
-    )
 
 
 @pytest.fixture
@@ -139,17 +109,16 @@ def workspace_with_log(workspace, temp_faff_dir):
     Create a workspace with a log entry for today.
     """
     today = workspace.today()
-    intent = Intent(
+
+    # Start and stop a session
+    workspace.logs.start_session(
         alias="existing-task",
         role="developer",
         objective="testing",
         action="coding",
         subject="tests",
-        trackers=[]
+        trackers=[],
     )
-
-    # Start and stop a session
-    workspace.logs.start_intent(intent)
     workspace.logs.stop_current_session()
 
     # Write the log file so it persists

@@ -280,8 +280,8 @@ def summary(ctx: typer.Context, date: str = typer.Argument(None)):
     if stats['mean_reflection_score'] is not None:
         output += f"Mean reflection score: {stats['mean_reflection_score']:.2f}/5\n"
 
-    output += "\nIntent Totals:\n"
-    for alias, minutes in stats['by_intent'].items():
+    output += "\nAlias Totals:\n"
+    for alias, minutes in stats['by_alias'].items():
         output += f"- {alias}: {humanize.precisedelta(datetime.timedelta(minutes=minutes), minimum_unit='minutes')}\n"
 
     output += "\nTracker Totals:\n"

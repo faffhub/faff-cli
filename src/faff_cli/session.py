@@ -73,7 +73,7 @@ def list_sessions(
     Examples:
         faff session list
         faff session list --from 2025-01-01 --to 2025-01-31
-        faff session list alias~meeting
+        faff session list title~meeting
         faff session list role=consultant --since last-monday
         faff session list --json
     """
@@ -112,14 +112,15 @@ def list_sessions(
                 session_data.append({
                     "date": str(log.date),
                     "date_obj": log.date,
+                    "id": session.id[:8] if session.id else "",
                     "start": session.start.strftime("%H:%M:%S"),
                     "end": session.end.strftime("%H:%M:%S") if session.end else "active",
-                    "alias": session.intent.alias,
-                    "role": session.intent.role or "",
-                    "objective": session.intent.objective or "",
-                    "action": session.intent.action or "",
-                    "subject": session.intent.subject or "",
-                    "trackers": ",".join(session.intent.trackers) if session.intent.trackers else "",
+                    "title": session.title,
+                    "role": session.role or "",
+                    "impact": session.impact or "",
+                    "mode": session.mode or "",
+                    "subject": session.subject or "",
+                    "trackers": ",".join(session.trackers) if session.trackers else "",
                     "duration": humanize.precisedelta(duration, minimum_unit="minutes"),
                     "duration_seconds": duration.total_seconds(),
                     "reflection": f"{session.reflection_score:.1f}" if session.reflection_score is not None else "",
@@ -143,9 +144,10 @@ def list_sessions(
         # Define columns for table output
         columns = [
             ("date", "Date", "cyan"),
+            ("id", "ID", "dim"),
             ("start", "Start", None),
             ("end", "End", None),
-            ("alias", "Intent", "yellow"),
+            ("title", "Title", "yellow"),
             ("duration", "Duration", "green"),
             ("reflection", "Reflection", "blue"),
         ]
@@ -179,7 +181,7 @@ def report(
     group: Optional[str] = typer.Option(
         None,
         "--group", "-g",
-        help="Field to group by (e.g. date, role, objective, subject, alias).",
+        help="Field to group by (e.g. date, role, impact, subject, title).",
     ),
     from_date: Optional[str] = typer.Option(
         None,
@@ -220,9 +222,9 @@ def report(
 
     Examples:
         faff session report role=consultant
-        faff session report alias~meeting --from 2025-01-01
+        faff session report title~meeting --from 2025-01-01
         faff session report --since last-monday
-        faff session report objective=alignment --sum
+        faff session report impact=alignment --sum
     """
     try:
         ws = ctx.obj

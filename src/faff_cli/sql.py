@@ -27,11 +27,10 @@ def load_ledger_to_db(ws, db_path: Path):
     cursor.execute('''
         CREATE TABLE sessions (
             date TEXT,
-            intent_id TEXT,
-            alias TEXT,
+            title TEXT,
             role TEXT,
-            objective TEXT,
-            action TEXT,
+            impact TEXT,
+            mode TEXT,
             subject TEXT,
             start TEXT,
             end TEXT,
@@ -49,8 +48,6 @@ def load_ledger_to_db(ws, db_path: Path):
         date_str = log.date.isoformat()
 
         for session in log.timeline:
-            intent = session.intent
-
             # Calculate duration in minutes
             duration = None
             if session.end:
@@ -58,15 +55,14 @@ def load_ledger_to_db(ws, db_path: Path):
 
             # Insert session
             cursor.execute('''
-                INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 date_str,
-                intent.intent_id,
-                intent.alias,
-                intent.role,
-                intent.objective,
-                intent.action,
-                intent.subject,
+                session.title,
+                session.role,
+                session.impact,
+                session.mode,
+                session.subject,
                 session.start.isoformat(),
                 session.end.isoformat() if session.end else None,
                 duration,
@@ -78,7 +74,7 @@ def load_ledger_to_db(ws, db_path: Path):
     # Create useful indexes
     cursor.execute('CREATE INDEX idx_sessions_date ON sessions(date)')
     cursor.execute('CREATE INDEX idx_sessions_role ON sessions(role)')
-    cursor.execute('CREATE INDEX idx_sessions_intent ON sessions(intent_id)')
+    cursor.execute('CREATE INDEX idx_sessions_title ON sessions(title)')
 
     conn.commit()
     conn.close()

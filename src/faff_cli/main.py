@@ -1,6 +1,7 @@
 import typer
+from typing import Optional
 
-from faff_cli import log, id, plan, start, timesheet, intent, field, remote, plugin, reflect, session, sql, __version__
+from faff_cli import log, id, plan, start, timesheet, field, remote, plugin, reflect, session, sql, timeline, __version__
 from faff_cli.utils import edit_file
 
 import faff_core
@@ -13,14 +14,15 @@ cli = typer.Typer()
 cli.add_typer(start.app, name="start", rich_help_panel="Track your Time")
 cli.add_typer(session.app, name="session", rich_help_panel="Track your Time")
 cli.add_typer(reflect.app, name="reflect", rich_help_panel="Track your Time")
+cli.add_typer(timeline.app, name="timeline", rich_help_panel="Track your Time")
+cli.add_typer(timeline.app, name="tl", hidden=True)
 
 # Compile and Submit Timesheets
 cli.add_typer(timesheet.app, name="timesheet", rich_help_panel="Compile and Submit Timesheets")
 
-# Maintain Plans and Intents
-cli.add_typer(plan.app, name="plan", rich_help_panel="Maintain Plans and Intents")
-cli.add_typer(intent.app, name="intent", rich_help_panel="Maintain Plans and Intents")
-cli.add_typer(field.app, name="field", rich_help_panel="Maintain Plans and Intents")
+# Maintain Plans and Fields
+cli.add_typer(plan.app, name="plan", rich_help_panel="Maintain Plans and Fields")
+cli.add_typer(field.app, name="field", rich_help_panel="Maintain Plans and Fields")
 
 # Ledger Setup
 cli.add_typer(remote.app, name="remote", rich_help_panel="Ledger Setup")
@@ -192,7 +194,7 @@ def compile(
             # FIXME: This check should be in faff-core, not faff-cli
             # The compile_time_sheet method should refuse to compile logs with active sessions
             # Check for unclosed session
-            if log.active_session():
+            if log.active_sessions():
                 typer.echo(f"Cannot compile {resolved_date}: log has an unclosed session. Run 'faff stop' first.", err=True)
                 raise typer.Exit(1)
 
@@ -237,7 +239,7 @@ def compile(
                 # FIXME: This check should be in faff-core, not faff-cli
                 # The compile_time_sheet method should refuse to compile logs with active sessions
                 # Check for unclosed session
-                if log.active_session():
+                if log.active_sessions():
                     skipped_unclosed.append(log_date)
                     continue
 
@@ -335,9 +337,13 @@ def push(
                 else:
                     typer.echo(f"No timesheet found for {aud.id} on {resolved_date}. Did you run 'faff compile' first?", err=True)
         else:
-            # No date provided - push all unsubmitted timesheets
+            # No date provided - push all unsubmitted timesheets for active audiences
+            active_audience_ids = {a.id for a in audiences}
             all_timesheets = ws.timesheets.list_timesheets()
-            unsubmitted = [ts for ts in all_timesheets if ts.meta.submitted_at is None]
+            unsubmitted = [
+                ts for ts in all_timesheets
+                if ts.meta.submitted_at is None and ts.meta.audience_id in active_audience_ids
+            ]
 
             if audience:
                 unsubmitted = [ts for ts in unsubmitted if ts.meta.audience_id == audience]
@@ -353,7 +359,10 @@ def push(
         raise typer.Exit(1)
 
 @cli.command(rich_help_panel="Track your Time")
-def status(ctx: typer.Context):
+def status(
+    ctx: typer.Context,
+    show_stale: bool = typer.Option(False, "--show-stale", help="List stale timesheets in detail"),
+):
     """
     Show ledger status.
 
@@ -365,6 +374,7 @@ def status(ctx: typer.Context):
 
     Examples:
         faff status
+        faff status --show-stale
     """
     from rich.console import Console
 
@@ -394,8 +404,7 @@ def status(ctx: typer.Context):
                 else:
                     freshness = f"[red]{age_days}d ago[/red]"
 
-                intent_count = len(plan.intents)
-                console.print(f"  [cyan]{source}[/cyan] · {intent_count} intent(s) · pulled {freshness}")
+                console.print(f"  [cyan]{source}[/cyan] · pulled {freshness}")
 
         else:
             console.print("[yellow]  No plans available[/yellow]")
@@ -415,13 +424,15 @@ def status(ctx: typer.Context):
         else:
             console.print(f"  {minutes}m tracked")
 
-        active_session = log.active_session()
-        if active_session:
-            duration_minutes = int(active_session.elapsed(ws.now()).total_seconds() / 60)
-            if active_session.note:
-                console.print(f"  [green]●[/green] {active_session.intent.alias} [dim]({active_session.note})[/dim] · {duration_minutes}m")
-            else:
-                console.print(f"  [green]●[/green] {active_session.intent.alias} · {duration_minutes}m")
+        active_sessions = log.active_sessions()
+        if active_sessions:
+            for active_session in active_sessions:
+                duration_minutes = int(active_session.elapsed(ws.now()).total_seconds() / 60)
+                short_id = active_session.id[:8] if active_session.id else ""
+                if active_session.note:
+                    console.print(f"  [green]●[/green] {active_session.title} [dim]({active_session.note})[/dim] · {duration_minutes}m [dim]{short_id}[/dim]")
+                else:
+                    console.print(f"  [green]●[/green] {active_session.title} · {duration_minutes}m [dim]{short_id}[/dim]")
         else:
             console.print("  [dim]○ Not tracking[/dim]")
 
@@ -452,7 +463,7 @@ def status(ctx: typer.Context):
 
                 if needs_compile_for_audiences:
                     total_hours = log.total_recorded_time().total_seconds() / 3600
-                    if log.active_session():
+                    if log.active_sessions():
                         has_unclosed.append((log_date, total_hours, needs_compile_for_audiences))
                     else:
                         needs_compiling.append((log_date, total_hours, needs_compile_for_audiences))
@@ -469,11 +480,14 @@ def status(ctx: typer.Context):
                         console.print(f"  {log_date} · [cyan]{hours:>4.1f}h[/cyan] → {', '.join(audience_ids)}")
 
                 if stale_unsubmitted:
-                    for ts in sorted(stale_unsubmitted, key=lambda t: t.date):
-                        hours = sum(s.duration.total_seconds() for s in ts.timeline) / 3600
-                        console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] ({ts.meta.audience_id}) [yellow]stale[/yellow]")
+                    if show_stale:
+                        for ts in sorted(stale_unsubmitted, key=lambda t: t.date):
+                            hours = sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600
+                            console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] ({ts.meta.audience_id}) [yellow]stale[/yellow]")
+                    else:
+                        console.print(f"  [yellow]{len(stale_unsubmitted)} stale[/yellow] [dim](run[/dim] [cyan]faff status --show-stale[/cyan] [dim]to list)[/dim]")
 
-                total_hours = sum(h for _, h, _ in needs_compiling) + sum(sum(s.duration.total_seconds() for s in ts.timeline) / 3600 for ts in stale_unsubmitted)
+                total_hours = sum(h for _, h, _ in needs_compiling) + sum(sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600 for ts in stale_unsubmitted)
                 console.print(f"  [dim]{total_needing_compile} log(s),[/dim] [cyan]{total_hours:.1f}h[/cyan] [dim]total[/dim]")
 
             # Show blockers after (unclosed sessions)
@@ -492,8 +506,12 @@ def status(ctx: typer.Context):
 
             # 4. PUSH - Check what needs submission
             console.print("[bold]Timesheets to Push:[/bold]")
+            active_audience_ids = {aud.id for aud in audiences}
             failed = ws.timesheets.find_failed_submissions()
-            unsubmitted = [ts for ts in existing_timesheets if ts.meta.submitted_at is None]
+            unsubmitted = [
+                ts for ts in existing_timesheets
+                if ts.meta.submitted_at is None and ts.meta.audience_id in active_audience_ids
+            ]
 
             # Exclude stale unsubmitted from the push list (they need recompiling first)
             stale_dates = {(ts.meta.audience_id, ts.date) for ts in stale_unsubmitted}
@@ -505,7 +523,7 @@ def status(ctx: typer.Context):
                 if unsubmitted_ready:
                     console.print(f"  [dim]Ready to Push. Run[/dim] [cyan]faff push[/cyan]:")
                     for ts in sorted(unsubmitted_ready, key=lambda t: t.date):
-                        hours = sum(s.duration.total_seconds() for s in ts.timeline) / 3600
+                        hours = sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600
                         console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] → {ts.meta.audience_id}")
 
                 # Show failed submissions
@@ -514,7 +532,7 @@ def status(ctx: typer.Context):
                         console.print()
                     console.print("  [red]Failed.[/red] [dim]Fix errors and run[/dim] [cyan]faff push[/cyan]:")
                     for ts in sorted(failed, key=lambda t: t.date):
-                        hours = sum(s.duration.total_seconds() for s in ts.timeline) / 3600
+                        hours = sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600
                         error = ts.meta.submission_error
                         if len(error) > 50:
                             error = error[:47] + "..."
@@ -524,11 +542,14 @@ def status(ctx: typer.Context):
                 if stale_submitted:
                     if unsubmitted_ready or failed:
                         console.print()
-                    console.print("  [yellow]Stale (already submitted).[/yellow] [dim]Manual review needed:[/dim]")
-                    for ts in sorted(stale_submitted, key=lambda t: t.date):
-                        hours = sum(s.duration.total_seconds() for s in ts.timeline) / 3600
-                        submitted = ts.meta.submitted_at.strftime("%Y-%m-%d")
-                        console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] ({ts.meta.audience_id}) [dim]submitted {submitted}[/dim]")
+                    if show_stale:
+                        console.print("  [yellow]Stale (already submitted).[/yellow] [dim]Manual review needed:[/dim]")
+                        for ts in sorted(stale_submitted, key=lambda t: t.date):
+                            hours = sum(s.duration.total_seconds() for s in ts.timeline if s.end is not None) / 3600
+                            submitted = ts.meta.submitted_at.strftime("%Y-%m-%d")
+                            console.print(f"  {ts.date} · [cyan]{hours:>4.1f}h[/cyan] ({ts.meta.audience_id}) [dim]submitted {submitted}[/dim]")
+                    else:
+                        console.print(f"  [yellow]{len(stale_submitted)} stale (already submitted)[/yellow] [dim](run[/dim] [cyan]faff status --show-stale[/cyan] [dim]to list)[/dim]")
             else:
                 console.print("  [dim]✓ All timesheets submitted[/dim]")
 
@@ -540,45 +561,112 @@ def status(ctx: typer.Context):
 cli.add_typer(log.app, name="log", rich_help_panel="Track your Time")
 cli.add_typer(sql.app, name="sql", rich_help_panel="Track your Time")
 
-@cli.command(rich_help_panel="Track your Time")
-def stop(ctx: typer.Context):
+@cli.command(name="continue", rich_help_panel="Track your Time")
+def continue_session(
+    ctx: typer.Context,
+    session_id: str = typer.Argument(..., help="ID prefix of the session to continue"),
+    concurrent: bool = typer.Option(False, "--concurrent", help="Start alongside any active sessions without stopping them"),
+    since: Optional[str] = typer.Option(None, "--since", help="Start time for the new session (e.g. '12:50', '14:30')"),
+):
     """
-    Stop the current session.
+    Continue a previous session with the same properties.
 
-    Ends the currently active time tracking session.
+    Looks up a session by ID prefix and starts a new session with the same
+    title, role, impact, mode, subject, and trackers, starting now (or at --since).
+
+    Examples:
+        faff continue a3f9c12b
+        faff continue a3f9c12b --concurrent
+        faff continue a3f9c12b --since 12:50
+    """
+    try:
+        ws: Workspace = ctx.obj
+        log = ws.logs.get_log(ws.today())
+
+        matches = [s for s in log.timeline if s.id.startswith(session_id)]
+        if not matches:
+            typer.echo(f"No session found with id starting '{session_id}'", err=True)
+            raise typer.Exit(1)
+        if len(matches) > 1:
+            typer.echo(f"Ambiguous id '{session_id}' matches {len(matches)} sessions", err=True)
+            raise typer.Exit(1)
+
+        source = matches[0]
+        start_time = ws.parse_natural_datetime(since) if since else ws.now()
+
+        if not concurrent and log.active_sessions():
+            if since:
+                updated_log = log.stop_all_active_sessions(start_time)
+                trackers = ws.plans.get_trackers(ws.today())
+                ws.logs.write_log(updated_log, trackers)
+            else:
+                ws.logs.stop_all_active_sessions()
+
+        ws.logs.start_session(
+            title=source.title,
+            role=source.role,
+            impact=source.impact,
+            mode=source.mode,
+            subject=source.subject,
+            trackers=source.trackers,
+            start_time=start_time,
+            note=None,
+        )
+        typer.echo(f"Continuing '{source.title}' at {start_time.strftime('%H:%M')}")
+    except typer.Exit:
+        raise
+    except Exception as e:
+        typer.echo(f"Error continuing session: {e}", err=True)
+        raise typer.Exit(1)
+
+
+@cli.command(rich_help_panel="Track your Time")
+def stop(
+    ctx: typer.Context,
+    session_id: str = typer.Argument(None, help="ID prefix of the session to stop (omit to stop all active sessions)"),
+):
+    """
+    Stop active session(s).
+
+    With no argument, stops all active sessions. Pass a session ID prefix
+    (as shown in 'faff status' or 'faff session list') to stop a specific one.
 
     Examples:
         faff stop
+        faff stop a3f9c12b
     """
     try:
-        import humanize
         ws: Workspace = ctx.obj
 
-        # Get the current log to see what we're stopping
         log = ws.logs.get_log(ws.today())
-        active = log.active_session()
+        active = log.active_sessions()
 
         if not active:
             typer.echo("No active session to stop", err=True)
             raise typer.Exit(1)
 
-        # Capture the details before stopping
-        intent_alias = active.intent.alias
-        start_time = active.start
-
-        # Stop the session
-        ws.logs.stop_current_session()
-
-        # Calculate duration
         end_time = ws.now()
-        duration = end_time - start_time
-        duration_minutes = int(duration.total_seconds() / 60)
 
-        # Show feedback
-        typer.echo(f"Stopped '{intent_alias}'")
-        typer.echo(f"  Started: {start_time.strftime('%H:%M')}")
-        typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
-        typer.echo(f"  Duration: {duration_minutes} minutes")
+        if session_id:
+            matches = [s for s in active if s.id.startswith(session_id)]
+            if not matches:
+                typer.echo(f"No active session with id starting '{session_id}'", err=True)
+                raise typer.Exit(1)
+            ws.logs.stop_session(session_id)
+            for session in matches:
+                duration_minutes = int((end_time - session.start).total_seconds() / 60)
+                typer.echo(f"Stopped '{session.title}'")
+                typer.echo(f"  Started: {session.start.strftime('%H:%M')}")
+                typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
+                typer.echo(f"  Duration: {duration_minutes} minutes")
+        else:
+            ws.logs.stop_all_active_sessions()
+            for session in active:
+                duration_minutes = int((end_time - session.start).total_seconds() / 60)
+                typer.echo(f"Stopped '{session.title}'")
+                typer.echo(f"  Started: {session.start.strftime('%H:%M')}")
+                typer.echo(f"  Ended:   {end_time.strftime('%H:%M')}")
+                typer.echo(f"  Duration: {duration_minutes} minutes")
     except Exception as e:
         typer.echo(f"Error stopping session: {e}", err=True)
         raise typer.Exit(1)

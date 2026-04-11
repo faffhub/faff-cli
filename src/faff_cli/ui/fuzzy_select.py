@@ -1,29 +1,13 @@
-from slugify import slugify
-
-import html
-
-from prompt_toolkit import Application
-from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.layout import Layout, HSplit, Window, VSplit
-from prompt_toolkit.layout.dimension import Dimension
-from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
-from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.styles import Style
-from prompt_toolkit.shortcuts import print_formatted_text
-from prompt_toolkit.formatted_text import HTML
-
 from typing import Union, Any, Optional, List, Sequence
 from dataclasses import dataclass
 
-from pfzy import fzy_scorer
-
-style = Style.from_dict({
+_STYLE_DICT = {
     "selector":   "fg:ansigray",
     "match":      "fg:ansimagenta bold",
     "select":     "fg:ansiblue",
     "decoration": "fg:ansigreen",
     "count":      "fg:ansigreen",
-})
+}
 
 @dataclass
 class FuzzyItem:
@@ -52,10 +36,11 @@ def normalize_to_fuzzyitems(items: Sequence[Any]) -> List[FuzzyItem]:
         raise TypeError("Expected list of str, dicts with name/value, or FuzzyItem instances")
 
 def slugify_preserving_slashes(path: str, **kwargs) -> str:
+    from slugify import slugify
     segments = path.split("/")
     return "/".join(slugify(seg, **kwargs) for seg in segments)
 
-def fuzzy_select(prompt: str,
+def fuzzy_select(prompt: str | None,
                  choices: Sequence[Union[str, FuzzyItem]],
                  create_new: bool = True,
                  max_fraction: float = 0.5,
@@ -63,7 +48,21 @@ def fuzzy_select(prompt: str,
                  slugify_new: bool = True,
                  multi_select_key: bool = False) -> tuple[FuzzyItem | None, bool]:
 
+    import html
     import shutil
+    from slugify import slugify
+    from pfzy import fzy_scorer
+    from prompt_toolkit import Application
+    from prompt_toolkit.buffer import Buffer
+    from prompt_toolkit.layout import Layout, HSplit, Window, VSplit
+    from prompt_toolkit.layout.dimension import Dimension
+    from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.styles import Style
+    from prompt_toolkit.shortcuts import print_formatted_text
+    from prompt_toolkit.formatted_text import HTML
+
+    style = Style.from_dict(_STYLE_DICT)
     total = shutil.get_terminal_size().lines
     max_rows = max(3, int(total * max_fraction))
 
@@ -141,8 +140,9 @@ def fuzzy_select(prompt: str,
             match_indices = {}
         else:
             scored = []
+            query_lower = user_input.lower()
             for cand in normalised_choices:
-                score, idxs = fzy_scorer(user_input, cand.name)
+                score, idxs = fzy_scorer(query_lower, cand.name.lower())
                 if score > 0:
                     scored.append((cand, score, idxs))
             scored.sort(key=lambda x: x[1], reverse=True)
@@ -188,7 +188,9 @@ def fuzzy_select(prompt: str,
 
         return tokens
 
-    prompt_win = Window(height=1, content=FormattedTextControl('? ' + prompt))
+    layout_children = []
+    if prompt:
+        layout_children.append(Window(height=1, content=FormattedTextControl('? ' + prompt)))
 
     def get_input_width():
         return len(buf.text) + 1  # +1 for caret space
@@ -212,7 +214,7 @@ def fuzzy_select(prompt: str,
                       wrap_lines=False,
                       height=Dimension(max=max_rows))
 
-    root = HSplit([prompt_win, input_row, menu_win])
+    root = HSplit(layout_children + [input_row, menu_win])
     app: Application = Application(layout=Layout(root),
                                    key_bindings=kb,
                                    style=style,
@@ -227,8 +229,9 @@ def fuzzy_select(prompt: str,
 
     if selection:
         continue_marker = " <ansigreen>(+)</ansigreen>" if continue_selecting else ""
+        prompt_prefix = f"{prompt} " if prompt else ""
         print_formatted_text(
-            HTML(f"? {prompt} <ansiblue>{html.escape(selection.name)}</ansiblue>{' <ansimagenta>*NEW*</ansimagenta>' if selection and selection.is_new else ''}{continue_marker}")
+            HTML(f"? {prompt_prefix}<ansiblue>{html.escape(selection.name)}</ansiblue>{' <ansimagenta>*NEW*</ansimagenta>' if selection and selection.is_new else ''}{continue_marker}")
         )
 
     return selection, continue_selecting
