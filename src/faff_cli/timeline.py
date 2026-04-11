@@ -119,10 +119,11 @@ def timeline(
 
         if last_time is not None and event_time != last_time:
             seg_secs = (event_time - last_time).total_seconds()
-            if active_ids:
-                plan.append(('connector', seg_secs, frozenset(active_ids)))
-            elif seg_secs > 0:
-                plan.append(('gap', seg_secs, None))
+            if seg_secs >= 60:  # suppress sub-minute segments (e.g. now vs session end)
+                if active_ids:
+                    plan.append(('connector', seg_secs, frozenset(active_ids)))
+                else:
+                    plan.append(('gap', seg_secs, None))
 
         plan.append(('event', event_time, event_type, session))
 
@@ -146,7 +147,11 @@ def timeline(
     for i, item in enumerate(plan):
         if item[0] == 'event' and item[2] == 'end':
             j = i + 1
-            while j < len(plan) and plan[j][0] == 'connector':
+            # Skip past connectors and simultaneous end events at the same time
+            while j < len(plan) and (
+                plan[j][0] == 'connector' or
+                (plan[j][0] == 'event' and plan[j][2] == 'end' and plan[j][1] == item[1])
+            ):
                 j += 1
             if j < len(plan) and plan[j][0] == 'gap':
                 plan[i] = item + (plan[j][1],)  # append break_secs
@@ -185,7 +190,8 @@ def timeline(
             _, event_time, event_type, session = item[:4]
             sid = session.id
             color = session_colors[sid]
-            time_str = event_time.strftime('%H:%M') if event_time != prev_shown_time else '     '
+            time_fmt = event_time.strftime('%H:%M')
+            time_str = time_fmt if time_fmt != prev_shown_time else '     '
 
             if event_type == 'start':
                 # Collect all simultaneous start events
@@ -225,7 +231,7 @@ def timeline(
                     else:
                         connector = make_lane_str(active_ids)
                         console.print(f"       {connector} {label}")
-                prev_shown_time = event_time
+                prev_shown_time = time_fmt
 
             elif event_type == 'end':
                 # Collect all simultaneous end events
@@ -254,8 +260,21 @@ def timeline(
                     console.print(f" {time_str} {lane_str}")
                 else:
                     break_secs = item[4] if len(item) > 4 else None
+                    # Build a full-width lane string: colored ● for ending lanes,
+                    # plain white ● at lane 0 if nothing ends there (anchors ┊ alignment).
+                    be_parts = []
+                    for i in range(num_lanes):
+                        s_in_ends = next((s for s in ends_now if lane_assignments.get(s.id) == i), None)
+                        if s_in_ends:
+                            c = session_colors[s_in_ends.id]
+                            be_parts.append(f'[{c}]●[/{c}]')
+                        elif i == 0:
+                            be_parts.append('●')
+                        else:
+                            be_parts.append(' ')
+                    be_lane_str = ''.join(be_parts)
                     if break_secs is not None:
-                        console.print(f" {time_str} {lane_str} [white]Break[/white]{sep}[white]{fmt_dur(break_secs)}[/white]")
+                        console.print(f" {time_str} {be_lane_str} [white]Break[/white]{sep}[white]{fmt_dur(break_secs)}[/white]")
                     else:
                         # Check for sequential handoff (start at same time)
                         next_starts = []
@@ -298,8 +317,8 @@ def timeline(
                                     connector = make_lane_str(active_ids)
                                     console.print(f"       {connector} {label}")
                         else:
-                            console.print(f" {time_str} {lane_str} [white]End[/white]")
-                prev_shown_time = event_time
+                            console.print(f" {time_str} {be_lane_str} [white]End[/white]")
+                prev_shown_time = time_fmt
 
             else:  # active — collect all simultaneous active events and render on one line
                 active_now = [session]
@@ -323,7 +342,7 @@ def timeline(
                 for s in active_now:
                     active_ids.discard(s.id)
                 console.print(f" {time_str} {lane_str} [dim]Now[/dim]")
-                prev_shown_time = event_time
+                prev_shown_time = time_fmt
 
     # Summary line
     summary = log.summary(now)
