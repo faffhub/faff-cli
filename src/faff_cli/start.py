@@ -414,7 +414,12 @@ def start(
         if not concurrent:
             log = ws.logs.get_log(date)
             if log.active_sessions():
-                ws.logs.stop_all_active_sessions()
+                if since:
+                    updated_log = log.stop_all_active_sessions(start_time)
+                    trackers = ws.plans.get_trackers(date)
+                    ws.logs.write_log(updated_log, trackers)
+                else:
+                    ws.logs.stop_all_active_sessions()
 
         ws.logs.start_session(
             title=title,
